@@ -64,7 +64,7 @@ fn draw_stretching(ui: &mut Ui, face: Point, t: f64) {
     let pose = Pose {
         smile: s.smile,
         // Recién llegada: despierta y mirando al frente.
-        ..Mascot::new(0.0, 1, SLEEP_AFTER_S).pose(0.0)
+        ..Mascot::new(0.0, 1, SLEEP_AFTER_S).pose(1.0)
     };
     draw_mascot(ui, Rect::from_center(face, 60.0, 30.0), pose);
     ui.c.restore_transform(prev);
