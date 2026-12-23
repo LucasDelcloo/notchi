@@ -3,7 +3,7 @@
 //! Cada una es una función pura del tiempo y se acaba sola: entre visitas no
 //! hay nada que mover ni temporizador en marcha.
 
-use crate::mascot::{hops, Extra, Pose, MORPH_S};
+use crate::mascot::{ducking, hops, rising, Extra, Pose, DUCK_S, ENTER_S, MORPH_S};
 use crate::settings::MascotMood;
 
 /// Lo que espera una visita a que el notch quede libre (s).
@@ -172,29 +172,55 @@ pub struct Visit {
     pub moment: Moment,
     t0: f64,
     until: f64,
-    /// La visita que interrumpió, y por dónde iba: su cara es la primera.
-    before: Option<(Moment, f64)>,
+    /// La visita que interrumpió, por dónde iba y lo escondida que estaba:
+    /// su cara es la primera.
+    before: Option<(Moment, f64, f32)>,
+    /// Si llega asomándose, y si al acabar se agacha: no cuando la mascota ya
+    /// estaba, o se queda.
+    enters: bool,
+    leaves: bool,
 }
 
 impl Visit {
-    pub fn new(moment: Moment, now: f64) -> Self {
+    /// Una visita desde `now`; `here`, si la mascota ya se veía (en reposo).
+    pub fn new(moment: Moment, now: f64, here: bool) -> Self {
+        // Tras saludar, o bajo la mano, ya estaba.
+        let enters = !here && !matches!(moment, Moment::Curious | Moment::Petted | Moment::Dizzy);
+        let leaves = !here;
+        let t0 = now + if enters { ENTER_S } else { 0.0 };
         Self {
             moment,
-            t0: now,
-            until: now + moment.secs(),
+            t0,
+            until: t0 + moment.secs() + if leaves { DUCK_S } else { 0.0 },
             before: None,
+            enters,
+            leaves,
         }
+    }
+
+    /// Lo escondida que está bajo el borde.
+    fn hidden(&self, now: f64) -> f32 {
+        let start = match self.before {
+            Some((_, _, h)) => h * (1.0 - smooth(((now - self.t0) / MORPH_S) as f32)),
+            None if self.enters => rising(now - (self.t0 - ENTER_S)),
+            None => 0.0,
+        };
+        let end = if self.leaves { ducking(now - (self.until - DUCK_S)) } else { 0.0 };
+        start.max(end)
     }
 
     pub fn pose(&self, now: f64, look: (f32, f32)) -> Pose {
         let t = (now - self.t0).max(0.0);
         let from = match self.before {
-            Some((m, t)) => m.pose(t, look),
+            Some((m, t, _)) => m.pose(t, look),
             // Viene de saludar, sonriendo.
             None if self.moment == Moment::Curious => Pose::happy(),
             None => Pose::awake(),
         };
-        from.toward(self.moment.pose(t, look), (t / MORPH_S) as f32)
+        Pose {
+            hidden: self.hidden(now),
+            ..from.toward(self.moment.pose(t, look), (t / MORPH_S) as f32)
+        }
     }
 
     pub fn until(&self) -> f64 {
@@ -209,6 +235,8 @@ impl Visit {
 /// La visita que se ve, la que espera su turno y las caricias recientes.
 #[derive(Debug, Default)]
 pub struct Visits {
+    /// La mascota ya se ve, en reposo: las visitas ni llegan ni se van.
+    pub here: bool,
     showing: Option<Visit>,
     waiting: Option<(Moment, f64)>,
     pets: Vec<f64>,
@@ -233,7 +261,7 @@ impl Visits {
             self.last_music = Some(now);
         }
         if free {
-            self.showing = Some(Visit::new(m, now));
+            self.showing = Some(Visit::new(m, now, self.here));
             self.waiting = None;
         } else {
             self.waiting = Some((m, now + WAIT_S));
@@ -245,7 +273,7 @@ impl Visits {
     pub fn now_free(&mut self, now: f64) -> bool {
         match self.waiting.take() {
             Some((m, until)) if now < until => {
-                self.showing = Some(Visit::new(m, now));
+                self.showing = Some(Visit::new(m, now, self.here));
                 true
             }
             _ => false,
@@ -265,10 +293,10 @@ impl Visits {
         } else {
             Moment::Petted
         };
-        let before = self.showing.map(|v| (v.moment, now - v.t0));
+        let before = self.showing.map(|v| (v.moment, (now - v.t0).max(0.0), v.hidden(now)));
         self.showing = Some(Visit {
             before,
-            ..Visit::new(m, now)
+            ..Visit::new(m, now, self.here)
         });
     }
 
@@ -355,8 +383,10 @@ mod tests {
         for m in Moment::ALL {
             let mut v = Visits::default();
             v.offer(m, Playful, true, 5.0);
-            assert!(!v.tick(5.0 + m.secs() - 0.01));
-            assert!(v.tick(5.0 + m.secs()) && v.showing().is_none());
+            let end = v.showing().unwrap().until();
+            assert!(end <= 5.0 + ENTER_S + m.secs() + DUCK_S);
+            assert!(!v.tick(end - 0.01));
+            assert!(v.tick(end) && v.showing().is_none());
             assert!(m.secs() <= 3.0, "{m:?}: es una visita, no una estancia");
         }
     }
@@ -369,8 +399,9 @@ mod tests {
         assert!(v.tick(0.5 + HOVER_S));
         // Casi acabada, no se alarga.
         v.offer(Moment::Sip, Playful, true, 10.0);
+        let end = v.showing().unwrap().until();
         v.hurry(12.0);
-        assert!(v.tick(10.0 + Moment::Sip.secs()));
+        assert!(v.tick(end));
     }
 
     #[test]
@@ -423,6 +454,7 @@ mod tests {
             (a.sway - b.sway) / 4.0,
             (a.tilt - b.tilt) / 8.0,
             (a.stretch - b.stretch) * 5.0,
+            a.hidden - b.hidden,
         ]
         .into_iter()
         .fold(0.0, |m, d| m.max(d.abs()))
@@ -431,14 +463,35 @@ mod tests {
     #[test]
     fn the_face_never_jumps() {
         for m in Moment::ALL {
-            let v = Visit::new(m, 0.0);
-            let frames = (m.secs() * 60.0) as usize;
+            let v = Visit::new(m, 0.0, false);
+            let frames = (v.until() * 60.0) as usize;
             for i in 0..frames {
                 let at = |i: usize| v.pose(i as f64 / 60.0, (1.0, 1.0));
                 let step = biggest_step(&at(i), &at(i + 1));
                 assert!(step <= 0.4, "{m:?} at {i}: {step}");
             }
         }
+    }
+
+    #[test]
+    fn peeks_in_and_ducks_out_unless_it_was_there() {
+        let hidden = |v: &Visit, t: f64| v.pose(t, (0.0, 0.0)).hidden;
+        let v = Visit::new(Moment::Proud, 0.0, false);
+        assert_eq!((hidden(&v, 0.0), hidden(&v, ENTER_S)), (1.0, 0.0));
+        assert_eq!((hidden(&v, v.until() - DUCK_S), hidden(&v, v.until())), (0.0, 1.0));
+        // En reposo ya se veía, y se sigue viendo.
+        let v = Visit::new(Moment::Proud, 0.0, true);
+        assert_eq!(v.until(), Moment::Proud.secs());
+        assert!((0..=24).all(|i| hidden(&v, i as f64 / 10.0) == 0.0));
+        // Tras el saludo se queda, y luego se va.
+        let v = Visit::new(Moment::Curious, 0.0, false);
+        assert_eq!((hidden(&v, 0.0), hidden(&v, v.until())), (0.0, 1.0));
+        // Con el puntero encima se va antes, también agachándose.
+        let mut all = Visits::default();
+        all.offer(Moment::Sip, Normal, true, 0.0);
+        all.hurry(1.0);
+        let v = all.showing().unwrap();
+        assert_eq!((hidden(&v, 1.0 + HOVER_S - DUCK_S), hidden(&v, 1.0 + HOVER_S)), (0.0, 1.0));
     }
 
     #[test]
@@ -455,7 +508,8 @@ mod tests {
     fn poses_stay_inside_the_notch() {
         for m in Moment::ALL {
             for i in 0..=100 {
-                let p = Visit::new(m, 0.0).pose(m.secs() * i as f64 / 100.0, (1.0, 1.0));
+                let v = Visit::new(m, 0.0, false);
+                let p = v.pose(v.until() * i as f64 / 100.0, (1.0, 1.0));
                 assert!(p.bob.abs() <= 4.0 && p.sway.abs() <= 3.0, "{m:?}: {p:?}");
                 assert!(p.tilt.abs() <= 8.0 && p.stretch.abs() <= 0.16, "{m:?}: {p:?}");
                 assert!((0.0..=1.0).contains(&p.open) && (0.0..=1.0).contains(&p.mouth), "{m:?}: {p:?}");

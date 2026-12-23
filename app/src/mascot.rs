@@ -30,6 +30,8 @@ const LOOK_DY: f32 = 1.4;
 const MOUTH_DY: f32 = 7.5;
 const MOUTH_W: f32 = 6.0;
 const MOUTH_H: f32 = 7.0;
+/// Lo que baja para esconderse del todo, en altos del notch.
+const HIDE: f32 = 0.8;
 /// Dónde va lo que la acompaña, a un lado de la cara, y su tamaño.
 const EXTRA_DX: f32 = 38.0;
 const EXTRA_D: f32 = 10.0;
@@ -92,6 +94,18 @@ pub fn draw_mascot(ui: &mut Ui, body: Rect, pose: Pose) {
     if let Some((extra, t)) = pose.extra {
         draw_extra(ui, body.center(), extra, t);
     }
+    if pose.hidden > 0.0 {
+        // Asomada al borde de abajo: lo que queda fuera del notch no se ve.
+        ui.c.clip(body);
+        let low = body.offset(0.0, HIDE * body.h * pose.hidden);
+        draw_turned(ui, low, pose);
+        ui.c.unclip();
+    } else {
+        draw_turned(ui, body, pose);
+    }
+}
+
+fn draw_turned(ui: &mut Ui, body: Rect, pose: Pose) {
     if pose.tilt == 0.0 && pose.stretch == 0.0 {
         return draw_face(ui, body, pose);
     }

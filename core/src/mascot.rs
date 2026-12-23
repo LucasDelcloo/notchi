@@ -31,6 +31,9 @@ const JOY_S: f64 = 1.6;
 pub const MORPH_S: f64 = 0.16;
 /// Un susto es más rápido.
 const STARTLE_IN_S: f64 = 0.06;
+/// Lo que tarda en asomarse y subir, y en agacharse para irse.
+pub const ENTER_S: f64 = 0.42;
+pub const DUCK_S: f64 = 0.18;
 
 /// Lo que impide entrar en reposo.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -104,6 +107,8 @@ pub struct Pose {
     /// Encogida (negativo) o estirada (positivo): cuánto crece de alto; de
     /// ancho cambia al revés, así que pesa lo mismo.
     pub stretch: f32,
+    /// Lo escondida que está bajo el borde del notch: 0 entera, 1 nada.
+    pub hidden: f32,
     /// Mareada: las vueltas que llevan los ojos en espiral.
     pub spin: Option<f32>,
     /// Lo que la acompaña y por dónde va (0 a 1).
@@ -127,6 +132,7 @@ impl Pose {
             sway: 0.0,
             tilt: 0.0,
             stretch: 0.0,
+            hidden: 0.0,
             spin: None,
             extra: None,
         }
@@ -160,6 +166,7 @@ impl Pose {
             sway: mix(self.sway, to.sway),
             tilt: mix(self.tilt, to.tilt),
             stretch: mix(self.stretch, to.stretch),
+            hidden: mix(self.hidden, to.hidden),
             spin: to.spin,
             extra: to.extra,
         }
@@ -179,6 +186,20 @@ impl Pose {
         };
         (open, bend)
     }
+}
+
+/// Lo escondida que está a los `t` segundos de llegar: asoma los ojos, mira
+/// un momento y sube del todo.
+pub fn rising(t: f64) -> f32 {
+    const PEEK: f32 = 0.55;
+    let peeks = smoothstep((t / 0.12) as f32);
+    let rises = smoothstep(((t - 0.24) / (ENTER_S - 0.24)) as f32);
+    1.0 - (1.0 - PEEK) * peeks - PEEK * rises
+}
+
+/// Y a los `t` segundos de empezar a irse.
+pub fn ducking(t: f64) -> f32 {
+    smoothstep((t / DUCK_S) as f32)
 }
 
 /// `n` saltos de `every` segundos y hasta `high` dp, con su peso: se agacha,
@@ -244,6 +265,8 @@ pub struct Mascot {
     greet_at: Option<(f64, Greeting)>,
     /// La cara con la que la pilló la vuelta.
     greet_from: Pose,
+    /// Tras saludar no se va: se queda de visita.
+    stays: bool,
 }
 
 impl Mascot {
@@ -254,6 +277,7 @@ impl Mascot {
             sleep_after,
             greet_at: None,
             greet_from: Pose::awake(),
+            stays: false,
         }
     }
 
@@ -298,6 +322,12 @@ impl Mascot {
                 }
             };
             let morph = |from: Pose, to: Pose, t: f64, secs: f64| from.toward(to, (t / secs) as f32);
+            if !self.stays && t >= how.secs() {
+                return Pose {
+                    hidden: ducking(t - how.secs()),
+                    ..Pose::happy()
+                };
+            }
             return match how {
                 Greeting::Startled if t < STARTLE_S => morph(self.greet_from, startled(t), t, STARTLE_IN_S),
                 Greeting::Startled => morph(startled(STARTLE_S), Pose::happy(), t - STARTLE_S, MORPH_S),
@@ -341,6 +371,7 @@ impl Mascot {
             0.0
         };
         Pose {
+            hidden: rising(now - self.entered),
             open: open.min(1.0 - asleep).min(1.0 - 0.7 * yawn),
             look: look * (1.0 - asleep),
             // Al mirar a un lado, la cabeza va un poco detrás.
@@ -356,9 +387,9 @@ impl Mascot {
     /// Los instantes en que la pose empieza o deja de cambiar.
     fn changes(&self) -> Vec<f64> {
         if let Some((g, how)) = self.greet_at {
-            return vec![g, g + how.moving_secs(), g + how.secs()];
+            return vec![g, g + how.moving_secs(), g + how.secs(), g + self.greet_secs(how)];
         }
-        let mut v = Vec::new();
+        let mut v = vec![self.entered + ENTER_S];
         for (b, glance) in self.blinks() {
             v.extend([b, b + BLINK_S]);
             if glance.is_some() {
@@ -380,7 +411,10 @@ impl Mascot {
     /// parpadeo, las pupilas yendo o volviendo, los ojos cerrándose.
     pub fn animating(&self, now: f64) -> bool {
         if let Some((g, how)) = self.greet_at {
-            return now < g + how.moving_secs();
+            return now < g + how.moving_secs() || !self.stays && now >= g + how.secs() && now < g + self.greet_secs(how);
+        }
+        if now < self.entered + ENTER_S {
+            return true;
         }
         let dozing = (self.yawn_at()..self.sleep_at() + DOZE_S).contains(&now);
         dozing
@@ -406,6 +440,16 @@ impl Mascot {
         self.greet_at = Some((now, how));
     }
 
+    /// Tras saludar se queda de visita: no se agacha.
+    pub fn stay(&mut self) {
+        self.stays = true;
+    }
+
+    /// Lo que dura el saludo, con lo que tarda en irse.
+    fn greet_secs(&self, how: Greeting) -> f64 {
+        how.secs() + if self.stays { 0.0 } else { DUCK_S }
+    }
+
     /// Ya saluda (o terminó de hacerlo).
     pub fn greeting(&self) -> bool {
         self.greet_at.is_some()
@@ -413,7 +457,7 @@ impl Mascot {
 
     /// El saludo terminó.
     pub fn greeting_done(&self, now: f64) -> bool {
-        self.greet_at.is_some_and(|(g, how)| now >= g + how.secs())
+        self.greet_at.is_some_and(|(g, how)| now >= g + self.greet_secs(how))
     }
 }
 
@@ -483,8 +527,8 @@ mod tests {
         let p = m.pose(120.2);
         assert_eq!((p.smile, p.asleep, p.open), (1.0, 0.0, 1.0));
         assert!((p.cheeks - 0.9).abs() < 1e-6);
-        assert!(!m.greeting_done(120.0 + GREET_S - 0.01));
-        assert!(m.greeting_done(120.0 + GREET_S));
+        assert!(!m.greeting_done(120.0 + GREET_S + DUCK_S - 0.01));
+        assert!(m.greeting_done(120.0 + GREET_S + DUCK_S));
         assert_eq!(m.next_change(120.5), Some(120.0 + GREET_S));
         assert!(m.animating(120.1) && !m.animating(120.2), "quieta mientras sonríe");
     }
@@ -506,11 +550,12 @@ mod tests {
         let p = m.pose(65.05);
         assert!(p.wide > 0.8 && p.smile == 0.0 && m.greeting(), "{p:?}");
         assert_eq!(m.pose(65.0 + STARTLE_S + MORPH_S).smile, 1.0);
-        assert!(m.greeting_done(65.0 + STARTLE_S + GREET_S));
+        assert!(m.greeting_done(65.0 + STARTLE_S + GREET_S + DUCK_S));
         let mut m = Mascot::new(0.0, 5, SLEEP_AFTER_S);
         m.greet(LONG_AWAY_S);
         assert!(m.pose(LONG_AWAY_S + 0.26).bob < -3.0 && m.animating(LONG_AWAY_S + 0.26));
-        assert!(m.greeting_done(LONG_AWAY_S + JOY_S) && !m.animating(LONG_AWAY_S + JOY_S));
+        let end = LONG_AWAY_S + JOY_S + DUCK_S;
+        assert!(m.greeting_done(end) && !m.animating(end));
     }
 
     #[test]
@@ -522,6 +567,23 @@ mod tests {
         assert_eq!(m.pose(120.0 + MORPH_S).lids(), (0.0, 1.0));
         let steps: Vec<f32> = (0..=20).map(|i| m.pose(120.0 + i as f64 * 0.01).lids().1).collect();
         assert!(steps.windows(2).all(|w| w[0] <= w[1]), "{steps:?}");
+    }
+
+    #[test]
+    fn comes_in_from_below_and_ducks_out() {
+        assert_eq!((rising(0.0), rising(ENTER_S)), (1.0, 0.0));
+        assert!((rising(0.18) - 0.55).abs() < 1e-6, "asoma los ojos y espera");
+        let mut m = Mascot::new(0.0, 5, SLEEP_AFTER_S);
+        assert!(m.animating(0.1) && !m.animating(ENTER_S));
+        assert_eq!((m.pose(0.0).hidden, m.pose(1.0).hidden), (1.0, 0.0));
+        assert_eq!(m.next_change(0.0), Some(ENTER_S));
+        m.greet(20.0);
+        let leaves = 20.0 + GREET_S;
+        assert_eq!((m.pose(leaves).hidden, m.pose(leaves + DUCK_S).hidden), (0.0, 1.0));
+        assert!(!m.animating(leaves - 0.01) && m.animating(leaves + 0.01));
+        m.stay();
+        assert_eq!(m.pose(leaves + 0.1).hidden, 0.0);
+        assert!(m.greeting_done(leaves), "se queda: lo sigue la visita");
     }
 
     #[test]
