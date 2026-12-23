@@ -10,8 +10,8 @@ use crate::state::AppState;
 use crate::ui::{wid, PillStyle, Ui};
 use notchi_core::geom::{palette, Rect};
 use notchi_core::i18n::Text;
-use notchi_core::roll::{Roll, ONES};
 use notchi_core::water::{by_hour, fmt_liters, percent, today_ml};
+use notchi_core::water_roll::{Roll, ONES};
 
 // Textos de la interfaz (en español, D111).
 const DRINK: Text = Text::new("Beber", "Drink");
