@@ -75,6 +75,8 @@ Auriculares, cargador, batería baja, una tarea a su hora, el agua, Internet per
 
 <p align="center"><img src=".github/readme/notices-es.webp" width="830" alt="Seis avisos: auriculares conectados, cargando, batería baja del ratón, una tarea a su hora, hora de beber agua y el volumen"></p>
 
+Con **Claude Code** conectado (Ajustes → Avisos y HUD), también avisa cuando Claude acaba o necesita una respuesta. Otros ayudantes de IA pueden hacer lo mismo desde un hook: `notchi.exe --agent codex` lee los hooks con el formato de Claude Code, y `notchi.exe --agent "Mi ayudante" --event done` sirve para lo que pueda ejecutar un comando (`working`, `reading`, `writing`, `running`, `searching`, `waiting`, `done`, `failed`, `stopped`).
+
 ### Y cuando deja el PC
 
 **Bolitas** ocupa el sitio del reloj: parpadea, mira alrededor, se duerme y saluda al volver.
@@ -116,6 +118,7 @@ Cinco estilos, del negro liso al cristal líquido, y uno más que sigue el fondo
 - La única conexión que hace Notchi es a [LRCLIB](https://lrclib.net), para pedir la letra de una canción (título, artista, álbum y duración), y solo cuando abre las letras.
 - Nunca pide permisos de administrador.
 - Nunca guarda lo que escribe. Para enseñar Bloq Mayús y el idioma del teclado mira cada tecla y la deja pasar; con esos dos avisos apagados, no mira el teclado.
+- Conectar Claude Code añade hooks a su `settings.json`, y apagarlo los quita. De lo que entrega un hook solo se usan la clase de paso y el nombre de la carpeta; el resto se descarta al momento, y nada se guarda ni se envía a ningún sitio.
 - Sus ajustes y datos se quedan en `%APPDATA%\Notchi`.
 
 ## Preguntas

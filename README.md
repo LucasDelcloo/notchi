@@ -75,6 +75,8 @@ Headphones, charger, low battery, a task that is due, water, Internet lost and b
 
 <p align="center"><img src=".github/readme/notices-en.webp" width="830" alt="Six notices: headphones connected, charging, low mouse battery, a task due, time to drink water and the volume"></p>
 
+With **Claude Code** connected (Settings → Notifications and HUD), it also tells you when Claude is done or needs an answer. Other AI helpers can do the same from a hook: `notchi.exe --agent codex` reads hooks in Claude Code's format, and `notchi.exe --agent "My helper" --event done` works for anything that can run a command (`working`, `reading`, `writing`, `running`, `searching`, `waiting`, `done`, `failed`, `stopped`).
+
 ### And when you leave the PC
 
 **Bolitas** takes the clock's place: it blinks, looks around, falls asleep, and says hello when you come back.
@@ -116,6 +118,7 @@ Five styles, from solid black to liquid glass, plus one that follows Rusty Files
 - The only connection Notchi makes is to [LRCLIB](https://lrclib.net), to ask for a song's lyrics (title, artist, album and length), and only when you open the lyrics.
 - It never asks for administrator rights.
 - It never records what you type. To show Caps Lock and the keyboard language it looks at each key and lets it through; with those two displays off, it doesn't look at the keyboard at all.
+- Connecting Claude Code adds hooks to its `settings.json`, and turning it off removes them. From what a hook hands over, only the kind of step and the folder's name are used; the rest is dropped at once, and nothing is stored or sent anywhere.
 - Your settings and data stay in `%APPDATA%\Notchi`.
 
 ## Questions

@@ -837,8 +837,8 @@ fn agents(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
         ui,
         ctl,
         t!(
-            "Añade unas líneas a los ajustes de Claude Code, y las quita al apagarlo. Notchi solo recibe qué clase de paso es y el nombre de la carpeta, nunca lo que escribes.",
-            "Adds a few lines to Claude Code's settings, and removes them when you turn it off. Notchi only gets the kind of step and the folder's name, never what you type."
+            "Añade unas líneas a los ajustes de Claude Code, y las quita al apagarlo. Notchi solo usa la clase de paso y el nombre de la carpeta; el resto lo descarta.",
+            "Adds a few lines to Claude Code's settings, and removes them when you turn it off. Notchi only uses the kind of step and the folder's name, and drops the rest."
         ),
     );
 }
