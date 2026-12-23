@@ -1130,8 +1130,10 @@ impl App {
             }
             WM_MOUSEWHEEL => {
                 let delta = ((wp.0 >> 16) & 0xffff) as u16 as i16 as f32 / WHEEL_DELTA as f32;
-                self.input.wheel += delta;
-                self.request_frame();
+                if self.swipe.step_vertical(delta, clock::mono()) {
+                    self.input.wheel += delta;
+                    self.request_frame();
+                }
                 Some(LRESULT(0))
             }
             // Dos dedos a los lados (o la rueda que se inclina): la página
