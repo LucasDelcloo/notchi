@@ -18,8 +18,7 @@ use crate::window::Display;
 use notchi_core::geom::{Color, Rect};
 use notchi_core::pomodoro::{phase_name, Phase, Preset};
 use notchi_core::settings::{
-    choose_monitor, DateFormat, HoverClose, HoverOpen, MonitorChoice, RightClick, Settings, Style, TimeFormat, MASCOT_AFTER_OPTIONS,
-    PHASE_NAME_MAX,
+    choose_monitor, DateFormat, HoverOpen, MonitorChoice, RightClick, Settings, Style, TimeFormat, MASCOT_AFTER_OPTIONS, PHASE_NAME_MAX,
 };
 use notchi_core::settings_layout::{fit_monitors, lay_out, water_hour_ranges, CardSpec, RowKind, CARD_GAP, PAD};
 
@@ -213,6 +212,7 @@ fn general(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
         SEGMENTED_W,
         ctl.c(),
     );
+    use notchi_core::settings::HoverClose;
     const CLOSE: [HoverClose; 3] = [HoverClose::Fast, HoverClose::Normal, HoverClose::Slow];
     let at = CLOSE.iter().position(|h| *h == s.hover_close).unwrap_or(1);
     if let Some(i) = segmented(
