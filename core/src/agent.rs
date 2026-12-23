@@ -1,0 +1,445 @@
+//! Los ayudantes de IA (Claude Code, Codex…): qué están haciendo y cuándo
+//! decírselo al usuario. Ellos avisan: en cada paso lanzan `notchi --agent`,
+//! que solo pasa qué clase de paso es y el nombre de la carpeta. Lo que se
+//! escribe, lo que contestan y el código no salen de ese proceso.
+
+use crate::settings::AgentSettings;
+use serde::{Deserialize, Serialize};
+
+/// Sin noticias durante tanto, se da por terminado sin avisar (se cerró la
+/// terminal, se interrumpió). Un comando largo puede tardar diez minutos.
+const LOST_S: f64 = 20.0 * 60.0;
+/// Un aviso que tuvo que esperar tanto ya no es noticia.
+const LATE_S: f64 = 180.0;
+const WHO_MAX: usize = 20;
+const FOLDER_MAX: usize = 40;
+/// Como mucho, tantas sesiones a la vez.
+const SESSIONS: usize = 32;
+
+/// Lo que hace un ayudante.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Act {
+    Think,
+    Read,
+    Write,
+    Run,
+    Web,
+    /// Espera una respuesta del usuario.
+    Wait,
+    Done,
+    Fail,
+    /// Interrumpido o cerrado: nada que contar.
+    Gone,
+}
+
+/// Lo que llega a Notchi de un ayudante.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Signal {
+    pub who: String,
+    pub session: u64,
+    pub act: Act,
+    #[serde(default)]
+    pub folder: String,
+}
+
+/// De lo que cuenta un ayudante, lo único que se lee.
+#[derive(Deserialize)]
+struct Hook {
+    hook_event_name: String,
+    #[serde(default)]
+    session_id: String,
+    #[serde(default)]
+    cwd: String,
+    #[serde(default)]
+    tool_name: String,
+    #[serde(default)]
+    notification_type: String,
+    #[serde(default)]
+    background_tasks: Vec<Task>,
+}
+
+#[derive(Deserialize)]
+struct Task {
+    #[serde(default, rename = "type")]
+    kind: String,
+}
+
+impl Signal {
+    /// El paso que describe el JSON de un hook de `who` (`claude`, `codex`:
+    /// usan la misma forma). `None` si no hay nada que contar.
+    pub fn from_hook(who: &str, json: &[u8]) -> Option<Signal> {
+        let h: Hook = serde_json::from_slice(json).ok()?;
+        let act = match h.hook_event_name.as_str() {
+            "UserPromptSubmit" | "PostToolUse" => Act::Think,
+            "PreToolUse" => tool_act(&h.tool_name),
+            "PermissionRequest" => Act::Wait,
+            "Notification" => match h.notification_type.as_str() {
+                "permission_prompt" | "elicitation_dialog" | "elicitation_url_dialog" | "agent_needs_input" => Act::Wait,
+                // Un minuto parado sin haber dicho que acabó: lo interrumpieron.
+                "idle_prompt" => Act::Gone,
+                _ => return None,
+            },
+            // Con agentes trabajando detrás, todavía no acabó: seguirá solo.
+            "Stop"
+                if h.background_tasks
+                    .iter()
+                    .any(|t| matches!(t.kind.as_str(), "subagent" | "workflow")) =>
+            {
+                Act::Think
+            }
+            "Stop" => Act::Done,
+            "StopFailure" => Act::Fail,
+            "Interrupt" | "SessionEnd" => Act::Gone,
+            _ => return None,
+        };
+        Some(Signal {
+            who: display_name(who),
+            session: hash(&h.session_id),
+            act,
+            folder: clean(folder_name(&h.cwd), FOLDER_MAX),
+        })
+    }
+
+    /// Para un ayudante sin hooks: `--agent <who> --event <event>`.
+    pub fn from_event(who: &str, event: &str) -> Option<Signal> {
+        let act = match event {
+            "working" => Act::Think,
+            "reading" => Act::Read,
+            "writing" => Act::Write,
+            "running" => Act::Run,
+            "searching" => Act::Web,
+            "waiting" => Act::Wait,
+            "done" => Act::Done,
+            "failed" => Act::Fail,
+            "stopped" => Act::Gone,
+            _ => return None,
+        };
+        Some(Signal {
+            who: display_name(who),
+            session: hash(who),
+            act,
+            folder: String::new(),
+        })
+    }
+
+    pub fn encode(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    /// Lo que mandó otro proceso: se acorta y se limpia también aquí.
+    pub fn decode(bytes: &[u8]) -> Option<Signal> {
+        let s: Signal = serde_json::from_slice(bytes).ok()?;
+        let who = clean(&s.who, WHO_MAX);
+        let folder = clean(&s.folder, FOLDER_MAX);
+        (!who.is_empty()).then_some(Signal { who, folder, ..s })
+    }
+}
+
+fn tool_act(tool: &str) -> Act {
+    match tool {
+        "Read" | "Glob" | "Grep" | "LS" | "NotebookRead" => Act::Read,
+        "Edit" | "MultiEdit" | "Write" | "NotebookEdit" | "apply_patch" => Act::Write,
+        "Bash" | "PowerShell" | "Monitor" => Act::Run,
+        "WebFetch" | "WebSearch" => Act::Web,
+        "AskUserQuestion" | "ExitPlanMode" => Act::Wait,
+        _ => Act::Think,
+    }
+}
+
+/// El nombre que se enseña: `claude` es Claude, `my-bot` es My-bot.
+fn display_name(who: &str) -> String {
+    let who = clean(who, WHO_MAX);
+    let mut c = who.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+fn clean(s: &str, max: usize) -> String {
+    let kept: String = s.chars().filter(|c| !c.is_control()).take(max).collect();
+    kept.trim().to_string()
+}
+
+fn folder_name(cwd: &str) -> &str {
+    cwd.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("")
+}
+
+/// FNV-1a: la sesión solo hace falta para distinguirla de otra.
+fn hash(s: &str) -> u64 {
+    s.bytes()
+        .fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// Lo que se le dice al usuario.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Notice {
+    pub who: String,
+    pub folder: String,
+    pub kind: NoticeKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeKind {
+    /// Acabó, y los segundos que tardó si se sabe cuándo empezó.
+    Done(Option<u32>),
+    Fail,
+    Wait,
+    /// No se pudo conectar: no está, o su archivo no se entiende.
+    NotFound,
+    Unreadable,
+}
+
+impl NoticeKind {
+    pub fn allowed(self, cfg: &AgentSettings) -> bool {
+        match self {
+            NoticeKind::Done(_) | NoticeKind::Fail => cfg.done,
+            NoticeKind::Wait => cfg.waits,
+            NoticeKind::NotFound | NoticeKind::Unreadable => true,
+        }
+    }
+}
+
+struct Work {
+    who: String,
+    session: u64,
+    act: Act,
+    since: f64,
+    last: f64,
+}
+
+/// Los ayudantes que trabajan ahora, y el aviso que espera su turno.
+#[derive(Default)]
+pub struct Agents {
+    works: Vec<Work>,
+    late: Option<(Notice, u64, f64)>,
+}
+
+impl Agents {
+    /// Un paso de un ayudante, y lo que hay que decir de él, si algo.
+    pub fn on(&mut self, s: &Signal, now: f64, cfg: &AgentSettings) -> Option<Notice> {
+        self.works.retain(|w| now - w.last < LOST_S);
+        let at = self.works.iter().position(|w| w.session == s.session && w.who == s.who);
+        // Siguió, o contestó el usuario: lo que esperaba ya no es verdad.
+        if self.late.as_ref().is_some_and(|(_, session, _)| *session == s.session) {
+            self.late = None;
+        }
+        let kind = match s.act {
+            Act::Done | Act::Fail | Act::Gone => {
+                let took = at.map(|i| (now - self.works.remove(i).since) as u32);
+                match s.act {
+                    Act::Done if took.is_some_and(|t| t < cfg.done_after_s) => return None,
+                    Act::Done => NoticeKind::Done(took),
+                    Act::Fail => NoticeKind::Fail,
+                    _ => return None,
+                }
+            }
+            act => {
+                let was = match at {
+                    Some(i) => {
+                        let w = &mut self.works[i];
+                        w.last = now;
+                        Some(std::mem::replace(&mut w.act, act))
+                    }
+                    None => {
+                        if self.works.len() == SESSIONS {
+                            self.works.remove(0);
+                        }
+                        self.works.push(Work {
+                            who: s.who.clone(),
+                            session: s.session,
+                            act,
+                            since: now,
+                            last: now,
+                        });
+                        None
+                    }
+                };
+                if act != Act::Wait || was == Some(Act::Wait) {
+                    return None;
+                }
+                NoticeKind::Wait
+            }
+        };
+        kind.allowed(cfg).then(|| Notice {
+            who: s.who.clone(),
+            folder: s.folder.clone(),
+            kind,
+        })
+    }
+
+    /// Ahora no se podía enseñar: se guarda, solo el último.
+    pub fn later(&mut self, n: Notice, session: u64, now: f64) {
+        self.late = Some((n, session, now));
+    }
+
+    /// El aviso que esperaba, si sigue siendo noticia.
+    pub fn take_late(&mut self, now: f64) -> Option<Notice> {
+        self.late.take().filter(|(_, _, at)| now - at < LATE_S).map(|(n, _, _)| n)
+    }
+
+    /// Lo que hace el que se movió el último.
+    pub fn doing(&self, now: f64) -> Option<Act> {
+        let live = self.works.iter().filter(|w| now - w.last < LOST_S);
+        live.max_by(|a, b| a.last.total_cmp(&b.last)).map(|w| w.act)
+    }
+}
+
+/// "45 s", "4 min", "1 h 5 min".
+pub fn took_text(secs: u32) -> String {
+    match (secs / 3600, secs / 60 % 60) {
+        (0, 0) => format!("{secs} s"),
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hook(json: &str) -> Option<Act> {
+        Signal::from_hook("claude", json.as_bytes()).map(|s| s.act)
+    }
+
+    fn sig(session: u64, act: Act) -> Signal {
+        Signal {
+            who: "Claude".into(),
+            session,
+            act,
+            folder: "notes".into(),
+        }
+    }
+
+    #[test]
+    fn reads_the_step_and_nothing_else() {
+        let s = Signal::from_hook(
+            "claude",
+            br#"{"session_id":"abc","cwd":"C:\\work\\my-app\\","hook_event_name":"UserPromptSubmit","prompt":"a secret","permission_mode":"default"}"#,
+        )
+        .unwrap();
+        assert_eq!((s.who.as_str(), s.act, s.folder.as_str()), ("Claude", Act::Think, "my-app"));
+        assert!(!s.encode().contains("secret") && !s.encode().contains("work"));
+        assert_eq!(Signal::decode(s.encode().as_bytes()), Some(s));
+    }
+
+    #[test]
+    fn every_tool_has_its_act() {
+        let tool = |t: &str| {
+            hook(&format!(
+                r#"{{"hook_event_name":"PreToolUse","tool_name":"{t}","tool_input":{{"command":"x"}}}}"#
+            ))
+            .unwrap()
+        };
+        assert_eq!(tool("Grep"), Act::Read);
+        assert_eq!(tool("Edit"), Act::Write);
+        assert_eq!(tool("PowerShell"), Act::Run);
+        assert_eq!(tool("WebSearch"), Act::Web);
+        assert_eq!(tool("AskUserQuestion"), Act::Wait);
+        assert_eq!(tool("mcp__github__list"), Act::Think);
+    }
+
+    #[test]
+    fn done_waiting_and_failing() {
+        assert_eq!(hook(r#"{"hook_event_name":"Stop","background_tasks":[]}"#), Some(Act::Done));
+        let bg = |t: &str| {
+            hook(&format!(
+                r#"{{"hook_event_name":"Stop","background_tasks":[{{"type":"{t}","status":"running"}}]}}"#
+            ))
+        };
+        assert_eq!(bg("shell"), Some(Act::Done), "un servidor encendido no es trabajo a medias");
+        assert_eq!(bg("subagent"), Some(Act::Think), "seguirá solo");
+        assert_eq!(hook(r#"{"hook_event_name":"StopFailure","error":"rate_limit"}"#), Some(Act::Fail));
+        let note = |t: &str| hook(&format!(r#"{{"hook_event_name":"Notification","notification_type":"{t}"}}"#));
+        assert_eq!(note("permission_prompt"), Some(Act::Wait));
+        assert_eq!(note("idle_prompt"), Some(Act::Gone));
+        assert_eq!(note("auth_success"), None);
+        assert_eq!(hook(r#"{"hook_event_name":"PreCompact"}"#), None);
+        assert_eq!(hook("not json"), None);
+    }
+
+    #[test]
+    fn a_plain_event_works_for_any_other_helper() {
+        let s = Signal::from_event("my-bot", "done").unwrap();
+        assert_eq!((s.who.as_str(), s.act), ("My-bot", Act::Done));
+        assert_eq!(Signal::from_event("my-bot", "dancing"), None);
+    }
+
+    #[test]
+    fn what_another_process_sends_is_trimmed() {
+        let long = format!(r#"{{"who":"{}","session":1,"act":"Done","folder":"a\n\u0007b"}}"#, "x".repeat(500));
+        let s = Signal::decode(long.as_bytes()).unwrap();
+        assert_eq!((s.who.len(), s.folder.as_str()), (WHO_MAX, "ab"));
+        assert_eq!(Signal::decode(br#"{"who":"\n","session":1,"act":"Done"}"#), None);
+        assert_eq!(Signal::decode(br#"{"who":"a","session":1,"act":"Dance"}"#), None);
+    }
+
+    #[test]
+    fn says_it_is_done_only_after_a_while() {
+        let cfg = AgentSettings::default();
+        let mut a = Agents::default();
+        assert_eq!(a.on(&sig(1, Act::Think), 0.0, &cfg), None);
+        assert_eq!(a.on(&sig(1, Act::Done), 10.0, &cfg), None, "contestó enseguida");
+        assert_eq!(a.doing(10.0), None);
+        a.on(&sig(1, Act::Think), 20.0, &cfg);
+        a.on(&sig(1, Act::Run), 30.0, &cfg);
+        assert_eq!(a.doing(31.0), Some(Act::Run));
+        let n = a.on(&sig(1, Act::Done), 260.0, &cfg).unwrap();
+        assert_eq!((n.kind, n.folder.as_str()), (NoticeKind::Done(Some(240)), "notes"));
+        // Notchi se abrió a mitad: no sabe cuánto fue, pero lo dice.
+        assert_eq!(a.on(&sig(2, Act::Done), 300.0, &cfg).unwrap().kind, NoticeKind::Done(None));
+        let off = AgentSettings { done: false, ..cfg };
+        assert_eq!(a.on(&sig(2, Act::Done), 300.0, &off), None);
+    }
+
+    #[test]
+    fn asks_for_you_once() {
+        let cfg = AgentSettings::default();
+        let mut a = Agents::default();
+        a.on(&sig(1, Act::Think), 0.0, &cfg);
+        assert_eq!(a.on(&sig(1, Act::Wait), 1.0, &cfg).unwrap().kind, NoticeKind::Wait);
+        assert_eq!(a.on(&sig(1, Act::Wait), 7.0, &cfg), None);
+        a.on(&sig(1, Act::Run), 9.0, &cfg);
+        assert!(a.on(&sig(1, Act::Wait), 20.0, &cfg).is_some());
+        assert_eq!(a.on(&sig(1, Act::Gone), 30.0, &cfg), None);
+        assert_eq!(a.doing(30.0), None);
+    }
+
+    #[test]
+    fn a_late_notice_stops_being_true() {
+        let cfg = AgentSettings::default();
+        let mut a = Agents::default();
+        let n = a.on(&sig(1, Act::Wait), 0.0, &cfg).unwrap();
+        a.later(n.clone(), 1, 0.0);
+        a.on(&sig(2, Act::Think), 1.0, &cfg);
+        assert_eq!(a.take_late(5.0), Some(n.clone()));
+        assert_eq!(a.take_late(5.0), None);
+        a.later(n.clone(), 1, 10.0);
+        a.on(&sig(1, Act::Run), 12.0, &cfg);
+        assert_eq!(a.take_late(13.0), None, "ya le contestaron");
+        a.later(n, 1, 20.0);
+        assert_eq!(a.take_late(20.0 + LATE_S), None);
+    }
+
+    #[test]
+    fn several_at_once_and_the_lost_are_forgotten() {
+        let cfg = AgentSettings::default();
+        let mut a = Agents::default();
+        a.on(&sig(1, Act::Read), 0.0, &cfg);
+        a.on(&sig(2, Act::Write), 5.0, &cfg);
+        assert_eq!(a.doing(6.0), Some(Act::Write));
+        a.on(&sig(2, Act::Gone), 7.0, &cfg);
+        assert_eq!(a.doing(8.0), Some(Act::Read));
+        assert_eq!(a.doing(LOST_S + 1.0), None);
+        for i in 0..200 {
+            a.on(&sig(100 + i, Act::Think), 10.0, &cfg);
+        }
+        assert!(a.works.len() <= SESSIONS);
+    }
+
+    #[test]
+    fn how_long_it_took() {
+        assert_eq!(
+            [45, 60, 299, 3600, 3900].map(took_text),
+            ["45 s", "1 min", "4 min", "1 h", "1 h 5 min"]
+        );
+    }
+}

@@ -76,6 +76,8 @@ pub enum ShelfCmd {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     SaveSettings,
+    /// Conectar o desconectar Claude Code.
+    SetAgentLink(bool),
     /// La respuesta a "¿Iniciar Notchi con Windows?" (D148).
     AnswerAutostart(bool),
     /// La página Portapapeles (D142).

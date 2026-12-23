@@ -140,6 +140,7 @@ pub fn system_peek_text(kind: &PeekKind) -> (String, String) {
     let (title, sub) = match kind {
         PeekKind::Charger { charging: true, percent } => (CHARGING.to_string(), pct(percent)),
         PeekKind::Charger { charging: false, percent } => (ON_BATTERY.to_string(), pct(percent)),
+        PeekKind::Agent(n) => agent_text(n),
         PeekKind::Headphones { name, .. } => (name.clone(), CONNECTED.to_string()),
         PeekKind::Network { online: false, .. } => (NO_INTERNET.to_string(), CONNECTION_LOST.to_string()),
         PeekKind::Network { online: true, name } => (BACK_ONLINE.to_string(), name.clone().unwrap_or_else(|| ETHERNET.to_string())),
@@ -152,6 +153,30 @@ pub fn system_peek_text(kind: &PeekKind) -> (String, String) {
     (title, sub)
 }
 
+/// Lo que se dice de un ayudante de IA: quién y qué, y debajo dónde y cuánto.
+fn agent_text(n: &notchi_core::agent::Notice) -> (String, String) {
+    use notchi_core::agent::{took_text, NoticeKind};
+    use notchi_core::{t, tf};
+    let who = &n.who;
+    match n.kind {
+        NoticeKind::Done(took) => {
+            let parts = [n.folder.clone(), took.map(took_text).unwrap_or_default()];
+            let sub: Vec<String> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+            (tf!("{who} ha terminado", "{who} is done"), sub.join(" · "))
+        }
+        NoticeKind::Fail => (tf!("{who} se paró por un error", "{who} stopped on an error"), n.folder.clone()),
+        NoticeKind::Wait => (tf!("{who} te necesita", "{who} needs you"), n.folder.clone()),
+        NoticeKind::NotFound => (
+            tf!("No se encontró {who}", "{who} was not found"),
+            t!("Ábrelo una vez y vuelve a probar", "Open it once, then try again").to_string(),
+        ),
+        NoticeKind::Unreadable => (
+            tf!("No se pudo conectar {who}", "Could not connect {who}"),
+            t!("Su archivo de ajustes no se entiende", "Its settings file can't be read").to_string(),
+        ),
+    }
+}
+
 /// Un aviso del sistema (spec de avisos y HUDs, 5.1) sobre el cuerpo de
 /// 310×60: su icono, título y subtítulo, y la batería de los auriculares.
 pub fn draw_system_peek(ui: &mut Ui, body: Rect, kind: &PeekKind) {
@@ -159,6 +184,16 @@ pub fn draw_system_peek(ui: &mut Ui, body: Rect, kind: &PeekKind) {
     let icon_c = Point::new(body.x + 32.0, body.y + 30.0);
     let mut title_w = 190.0;
     match kind {
+        PeekKind::Agent(n) => {
+            use notchi_core::agent::NoticeKind;
+            title_w = 238.0;
+            let (icon, color) = match n.kind {
+                NoticeKind::Done(_) => (Icon::CheckCircle, palette::GREEN),
+                NoticeKind::Wait => (Icon::Bell, palette::ORANGE),
+                _ => (Icon::Info, palette::RED),
+            };
+            ui.c.icon(icon, Rect::from_center(icon_c, 22.0, 22.0), color);
+        }
         PeekKind::Charger { charging, percent } => {
             let pct = percent.unwrap_or(0) as f32 / 100.0;
             let fill = if *charging {

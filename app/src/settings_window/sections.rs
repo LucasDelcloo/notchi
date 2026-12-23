@@ -128,7 +128,10 @@ pub fn draw(
         Section::Display => display(ui, ctl, &mut p, &mut s, displays),
         Section::Appearance => appearance(ui, ctl, &mut p, &mut s),
         Section::Pages => pages(ui, ctl, &mut p, &mut s),
-        Section::Notices => notices(ui, ctl, &mut p, &mut s),
+        Section::Notices => {
+            agents(ui, ctl, &mut p, &mut s);
+            notices(ui, ctl, &mut p, &mut s);
+        }
         Section::Devices => devices_section(ui, ctl, &mut p, &mut s, devices),
         Section::Mascot => mascot(ui, ctl, &mut p, &mut s),
         Section::Music => music(ui, ctl, &mut p, &mut s),
@@ -757,6 +760,62 @@ fn devices_section(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings, 
             }
         }
     }
+}
+
+/// Los ayudantes de IA: conectar Claude Code y de qué avisa.
+fn agents(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
+    use notchi_core::settings::DONE_AFTER_MAX;
+    p.header(ui, ctl, t!("Ayudantes de IA", "AI helpers"));
+    let a = &mut s.agents;
+    let mut kinds = vec![RowKind::TwoLine];
+    if s.claude_link {
+        kinds.push(RowKind::Plain);
+        if a.done {
+            kinds.push(RowKind::Plain);
+        }
+        kinds.extend([RowKind::Plain; 2]);
+    }
+    let rows = p.card(ui, ctl, &kinds);
+    let linked = s.claude_link;
+    switch_row(
+        ui,
+        ctl,
+        rows[0],
+        "set.agents.claude",
+        Some((Icon::Lyrics, Color::hex(0xD97757))),
+        "Claude Code",
+        Some(t!("Le cuenta a Notchi por dónde va", "Lets Notchi know how it is getting on")),
+        &mut s.claude_link,
+    );
+    if linked {
+        let mut rest = rows[1..].iter();
+        let mut next = || *rest.next().unwrap_or(&rows[0]);
+        let timed = a.done;
+        let title = t!("Avisar cuando acabe", "Tell me when it is done");
+        switch_row(ui, ctl, next(), "set.agents.done", None, title, None, &mut a.done);
+        if timed {
+            let label = match a.done_after_s {
+                0 => t!("Siempre", "Always").to_string(),
+                n if n % 60 == 0 => format!("{} min", n / 60),
+                n => format!("{n} s"),
+            };
+            let title = t!("Solo si tardó al menos", "Only if it took at least");
+            let range = (0, DONE_AFTER_MAX, 30);
+            stepper_row(ui, ctl, next(), "set.agents.after", title, &mut a.done_after_s, range, &label);
+        }
+        let title = t!("Avisar cuando me necesite", "Tell me when it needs me");
+        switch_row(ui, ctl, next(), "set.agents.waits", None, title, None, &mut a.waits);
+        let title = t!("Con un sonido", "With a sound");
+        switch_row(ui, ctl, next(), "set.agents.sound", None, title, None, &mut a.sound);
+    }
+    p.note(
+        ui,
+        ctl,
+        t!(
+            "Añade unas líneas a los ajustes de Claude Code, y las quita al apagarlo. Notchi solo recibe qué clase de paso es y el nombre de la carpeta, nunca lo que escribes.",
+            "Adds a few lines to Claude Code's settings, and removes them when you turn it off. Notchi only gets the kind of step and the folder's name, never what you type."
+        ),
+    );
 }
 
 fn notices(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {

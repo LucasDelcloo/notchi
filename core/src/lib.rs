@@ -2,6 +2,8 @@
 
 pub mod activity;
 pub mod addon;
+pub mod agent;
+pub mod agent_hooks;
 pub mod alerts;
 pub mod cliphist;
 pub mod datetime;
