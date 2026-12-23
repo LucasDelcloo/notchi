@@ -129,6 +129,11 @@ pub struct HeaderUi {
     dots: [Spring; PageKind::ALL.len()],
     /// 0 = puntos, 1 = barra de iconos.
     reveal: Spring,
+    /// Cuánto se aparta la barra de estado para la miniatura de un vídeo.
+    shift: Spring,
+    /// El notch se acaba de abrir: la barra de estado ya está en su sitio.
+    /// Entre páginas, en cambio, se aparta deslizándose.
+    pub just_opened: bool,
     last_t: f64,
 }
 
@@ -137,6 +142,8 @@ impl Default for HeaderUi {
         Self {
             dots: [Spring::smooth(DOT); PageKind::ALL.len()],
             reveal: Spring::smooth(0.0),
+            shift: Spring::smooth(0.0),
+            just_opened: true,
             last_t: 0.0,
         }
     }
@@ -252,10 +259,29 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect) {
     // En el modo Letras no hay sitio a la izquierda (la carátula).
     let bar = if lyrics { None } else { device_bar(st) };
     let video = page == PageKind::Music && st.media.as_ref().is_some_and(|m| m.is_video());
-    let shift = if video && !lyrics {
-        video_shift(status_left(has_pc_ring(st), bar.as_ref()))
+    let now = ui.now;
+    let h = &mut st.ui.header;
+    let dt = if h.last_t == 0.0 {
+        1.0 / 60.0
     } else {
+        (now - h.last_t).clamp(0.0, 0.05) as f32
+    };
+    h.last_t = now;
+    let shift = if lyrics {
         status_shift(body.w)
+    } else {
+        let to = if video {
+            video_shift(status_left(has_pc_ring(st), bar.as_ref()))
+        } else {
+            0.0
+        };
+        let h = &mut st.ui.header;
+        if std::mem::take(&mut h.just_opened) {
+            h.shift.snap(to);
+        }
+        h.shift.set_target(to);
+        h.shift.step(dt);
+        h.shift.value
     };
     draw_battery_ring(ui, &st.power, Point::new(body.x + shift + BATTERY_X, cy));
     if let Some(bar) = bar {
@@ -284,14 +310,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect) {
     }
 
     // --- puntos y barra de iconos
-    let now = ui.now;
     let h = &mut st.ui.header;
-    let dt = if h.last_t == 0.0 {
-        1.0 / 60.0
-    } else {
-        (now - h.last_t).clamp(0.0, 0.05) as f32
-    };
-    h.last_t = now;
     let hover_zone = dots_hover_zone(body, pages.len());
     let hovered = ui.hovered(hover_zone);
     h.reveal.set_target(if hovered { 1.0 } else { 0.0 });
@@ -302,7 +321,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect) {
     }
     let k = h.reveal.value.clamp(0.0, 1.0);
     let widths: Vec<f32> = pages.iter().map(|p| h.dots[p.index()].value.max(DOT)).collect();
-    let moving = !h.reveal.is_settled_eps(0.002) || h.dots.iter().any(|s| !s.is_settled());
+    let moving = !h.reveal.is_settled_eps(0.002) || !h.shift.is_settled() || h.dots.iter().any(|s| !s.is_settled());
     if moving {
         ui.request_anim();
     }

@@ -24,6 +24,7 @@ pub mod mascot;
 pub mod memo;
 pub mod music_layout;
 pub mod nowplaying;
+pub mod pageslide;
 pub mod planner_layout;
 pub mod pomodoro;
 pub mod recur;

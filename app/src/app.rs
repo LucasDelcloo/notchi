@@ -29,6 +29,7 @@ use notchi_core::geom::{palette, Color, Point, Rect};
 use notchi_core::glass_prefs::GlassPrefs;
 use notchi_core::hover::{HoverEvent, HoverFsm};
 use notchi_core::mascot::{can_rest, rest_wait, Mascot, RestBlockers, SLEEP_AFTER_S};
+use notchi_core::pageslide::{is_forward, PageSlide};
 use notchi_core::settings::{needs, next_monitor, RightClick, Settings};
 use notchi_core::shelf::PathInfo;
 use notchi_core::store::{load_json, save_json_atomic, LoadOutcome, Store};
@@ -478,6 +479,8 @@ pub struct App {
     /// Contenido del modo anterior, desapareciendo mientras el contorno cambia:
     /// (modo, instante de inicio, su geometría, la opacidad desde la que se funde).
     outgoing: Option<(Mode, f64, Geom, f32)>,
+    /// El cambio de página en marcha: el modo que se va y su geometría.
+    slide: Option<(Mode, Geom, PageSlide)>,
     /// Cuándo cerró el notch por última vez el puntero al salir.
     left_at: f64,
     tray: Option<Tray>,
@@ -627,6 +630,7 @@ impl App {
             wheel_t: 0.0,
             page_switch_t: 0.0,
             outgoing: None,
+            slide: None,
             left_at: f64::NEG_INFINITY,
             tray: None,
             tray_retries: 0,
@@ -2229,10 +2233,19 @@ impl App {
                 .as_ref()
                 .filter(|o| new_content && activities::content_key(&o.0) == activities::content_key(&target))
                 .map(|(_, t0, _, from)| from * outgoing_left(now - t0));
-            if new_content {
+            // De una página a otra se deslizan, si la vieja ya se veía entera;
+            // a medio abrir, el fundido de siempre.
+            let forward = slide_forward(&self.mode, &target, &self.st.settings.pages).filter(|_| self.island.content_alpha() > 0.99);
+            if let Some(forward) = forward {
+                let s = PageSlide::start(forward, now, self.slide.as_ref().map(|(_, _, s)| s));
+                self.slide = Some((self.mode.clone(), self.island.target(), s));
+            } else if new_content {
+                self.slide = None;
+                self.st.ui.header.just_opened = wheel_page(&self.mode).is_none();
                 self.outgoing = Some((self.mode.clone(), now, self.island.target(), self.island.content_alpha()));
             }
-            self.island.set_target(self.geom_for(&target), now, new_content);
+            self.island
+                .set_target(self.geom_for(&target), now, new_content && forward.is_none());
             if let Some(a) = back {
                 self.island.resume_content(a);
             }
@@ -2278,7 +2291,10 @@ impl App {
         // El contenido se enmascara a la silueta solo mientras el contorno o el
         // contenido se mueven. En reposo todo cabe dentro del cuerpo, y
         // ahorrarse la capa mantiene baratos los frames ambientales.
-        let morphing = !self.island.settled() || self.outgoing.is_some();
+        if self.slide.as_ref().is_some_and(|(_, _, s)| s.done(now)) {
+            self.slide = None;
+        }
+        let morphing = !self.island.settled() || self.outgoing.is_some() || self.slide.is_some();
         let mode = self.mode.clone();
         // Las páginas se disponen a su tamaño final, centradas en el contorno en
         // movimiento, así la cabecera y el cuerpo no se deslizan con los bordes:
@@ -2407,7 +2423,34 @@ impl App {
 
                 // El contenido entrante se asienta desde el borde mientras aparece,
                 // como una capa, para que su texto no se re-hinte cada frame.
-                let out = if content_alpha < 1.0 {
+                let out = if let Some((old, g, s)) = self.slide.clone() {
+                    let old_body = Rect::new(body.center().x - g.w / 2.0, body.y, g.w, g.h);
+                    let page_w = lay.w.max(g.w);
+                    let moved = |at: f32| windows::Foundation::Numerics::Matrix3x2::translation(at * page_w, 0.0);
+                    let (input, st) = (&mut self.input, &mut self.st);
+                    canvas.layered(old_body, 1.0, moved(s.outgoing(now)), |c| {
+                        let mut ghost_input = Input::default();
+                        let mut ghost_hits = Vec::new();
+                        let mut ghost = Ui::new(c, &mut ghost_input, &mut ghost_hits, now);
+                        match (&old, &mode) {
+                            (Mode::Open(p), Mode::Open(_)) => pages::draw(*p, &mut ghost, st, old_body),
+                            _ => draw_mode(&mut ghost, st, &old, old_body),
+                        }
+                    });
+                    let to = moved(s.incoming(now));
+                    if let (Mode::Open(_), Mode::Open(p)) = (&old, &mode) {
+                        // La cabecera es la misma en las dos: se queda quieta
+                        // encima y solo se mueven las páginas.
+                        let page = canvas.layered(lay, 1.0, to, |c| {
+                            draw_with(c, input, &mut hits, now, |ui| pages::draw(*p, ui, st, lay))
+                        });
+                        let header = draw_with(&mut canvas, input, &mut hits, now, |ui| pages::header::draw(ui, st, lay));
+                        both(page, header)
+                    } else {
+                        // Con la letra desplegada la cabecera va en otro sitio.
+                        canvas.layered(lay, 1.0, to, |c| draw_content(c, input, &mut hits, st, &mode, lay, now))
+                    }
+                } else if content_alpha < 1.0 {
                     let grow = scale_about(pivot, CONTENT_SCALE_FROM + (1.0 - CONTENT_SCALE_FROM) * content_alpha);
                     let xf = grow * windows::Foundation::Numerics::Matrix3x2::translation(0.0, -CONTENT_DROP * (1.0 - content_alpha));
                     let (input, st) = (&mut self.input, &mut self.st);
@@ -2522,7 +2565,8 @@ impl App {
         // frecuencia completa; el ambiental (ecualizador) cada n refrescos.
         // Movimiento de verdad: ni el redibujado por cambiar de renderer ni
         // los frames ambientales (`ui_live`, el ecualizador) cuentan.
-        let motion = !self.island.settled() || anim || repaint || had_cmds || self.outgoing.is_some() || glass_fading;
+        let motion =
+            !self.island.settled() || anim || repaint || had_cmds || self.outgoing.is_some() || self.slide.is_some() || glass_fading;
         let moving = motion || renderer_changed;
         // Ambiental: la barra de progreso abierta a ~30 fps, el ecualizador
         // cerrado a ~8 fps (D39).
@@ -3782,19 +3826,27 @@ fn draw_mode(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect) {
     }
 }
 
-/// El contenido actual del notch. Devuelve (repaint, anim, focus, live, fps de lo ambiental)
-/// tal como lo pidió el código de dibujo.
-fn draw_content(
-    c: &mut Canvas,
-    input: &mut Input,
-    hits: &mut Vec<Hit>,
-    st: &mut AppState,
-    mode: &Mode,
-    lay: Rect,
-    now: f64,
-) -> (bool, bool, Option<bool>, bool, Option<f64>) {
+/// Lo que pidió el código de dibujo: (repaint, anim, focus, live, fps de lo ambiental).
+type Asked = (bool, bool, Option<bool>, bool, Option<f64>);
+
+/// Lo que pidieron dos partes del mismo frame.
+fn both(a: Asked, b: Asked) -> Asked {
+    let fps = match (a.4, b.4) {
+        (Some(x), Some(y)) => Some(x.max(y)),
+        (x, y) => x.or(y),
+    };
+    (a.0 || b.0, a.1 || b.1, a.2.or(b.2), a.3 || b.3, fps)
+}
+
+/// El contenido actual del notch.
+fn draw_content(c: &mut Canvas, input: &mut Input, hits: &mut Vec<Hit>, st: &mut AppState, mode: &Mode, lay: Rect, now: f64) -> Asked {
+    draw_with(c, input, hits, now, |ui| draw_mode(ui, st, mode, lay))
+}
+
+/// Dibuja `f` con la entrada y los botones del frame.
+fn draw_with(c: &mut Canvas, input: &mut Input, hits: &mut Vec<Hit>, now: f64, f: impl FnOnce(&mut Ui)) -> Asked {
     let mut ui = Ui::new(c, input, hits, now);
-    draw_mode(&mut ui, st, mode, lay);
+    f(&mut ui);
     (
         ui.repaint_requested(),
         ui.anim_requested(),
@@ -4345,6 +4397,19 @@ fn wheel_page(m: &Mode) -> Option<PageKind> {
         Mode::Lyrics => Some(PageKind::Music),
         _ => None,
     }
+}
+
+/// Si de `from` a `to` se pasa de una página a otra, y si es avanzando en el
+/// orden del usuario. Abrir la letra es seguir en Música: no se desliza.
+fn slide_forward(from: &Mode, to: &Mode, toggles: &notchi_core::settings::PageToggles) -> Option<bool> {
+    let (a, b) = (wheel_page(from)?, wheel_page(to)?);
+    if a == b {
+        return None;
+    }
+    let pages = pages::enabled_pages(toggles);
+    let at = |p: PageKind| pages.iter().position(|k| *k == p);
+    // La que se acaba de apagar en Ajustes ya no está: entra la siguiente.
+    Some(at(a).zip(at(b)).is_none_or(|(a, b)| is_forward(a, b, pages.len())))
 }
 
 /// Si un frame con movimiento despierta la GPU soltada (O11): solo abierto,
@@ -4984,6 +5049,24 @@ mod tests {
         assert!(press_releases_focus(true, Some(CursorKind::Hand)));
         assert!(press_releases_focus(true, None));
         assert!(!press_releases_focus(false, Some(CursorKind::Hand)));
+    }
+
+    #[test]
+    fn only_page_changes_slide() {
+        let p = notchi_core::settings::PageToggles::default();
+        let open = Mode::Open;
+        assert_eq!(slide_forward(&open(PageKind::Music), &open(PageKind::Pomodoro), &p), Some(true));
+        assert_eq!(slide_forward(&open(PageKind::Pomodoro), &Mode::Lyrics, &p), Some(false));
+        assert_eq!(
+            slide_forward(&open(PageKind::Clipboard), &open(PageKind::Music), &p),
+            Some(true),
+            "da la vuelta"
+        );
+        assert_eq!(slide_forward(&open(PageKind::Music), &Mode::Lyrics, &p), None, "la misma página");
+        assert_eq!(slide_forward(&Mode::Closed, &open(PageKind::Music), &p), None);
+        assert_eq!(slide_forward(&open(PageKind::Todo), &Mode::Planner, &p), None);
+        // Dispositivos está apagada de serie: entra la que toque, avanzando.
+        assert_eq!(slide_forward(&open(PageKind::Devices), &open(PageKind::Music), &p), Some(true));
     }
 
     #[test]
