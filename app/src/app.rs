@@ -3447,16 +3447,14 @@ impl App {
     fn arm_mascot(&mut self) {
         let now = clock::mono();
         let Some(m) = self.st.mascot.as_ref() else { return };
-        match m.next_change(now) {
-            Some(t) => unsafe {
+        if let Some(t) = m.next_change(now) {
+            unsafe {
                 SetTimer(self.hwnd, TIMER_MASCOT, (((t - now) * 1000.0).ceil() as u32).max(1), None);
-            },
-            None => {
-                if !self.asleep_logged {
-                    self.asleep_logged = true;
-                    pinfo!("rest: asleep");
-                }
             }
+        }
+        if m.asleep(now) && !self.asleep_logged {
+            self.asleep_logged = true;
+            pinfo!("rest: asleep");
         }
         self.request_frame();
     }
@@ -3883,7 +3881,11 @@ fn draw_mode(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect) {
                 let now = clock::mono();
                 crate::mascot::draw_mascot(ui, body, m.pose(now));
                 if m.animating(now) {
-                    ui.request_live();
+                    if m.asleep(now) {
+                        ui.request_live_fps(notchi_core::mascot::BREATH_FPS);
+                    } else {
+                        ui.request_live();
+                    }
                 }
             }
         }
@@ -4497,10 +4499,10 @@ fn launch_starts_pomodoro(s: &Settings) -> bool {
     s.pages.pomodoro && s.pomodoro.start_on_launch
 }
 
-/// El reposo largo: la mascota dormida y quieta (sin más cambios que
-/// esperar). El cristal se congela y la GPU puede soltarse (O23).
+/// El reposo largo: la mascota dormida. El cristal se congela y la GPU puede
+/// soltarse (O23); respira sobre el cristal congelado.
 fn deep_rest(m: Option<&Mascot>, now: f64) -> bool {
-    m.is_some_and(|m| m.next_change(now).is_none())
+    m.is_some_and(|m| m.asleep(now))
 }
 
 /// La tinta oscura (D133): el último cristal era claro y lo que se ve es

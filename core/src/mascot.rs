@@ -21,6 +21,13 @@ pub const GREET_S: f64 = 0.9;
 pub const DOZE_S: f64 = 0.4;
 /// El bostezo de antes de dormirse.
 pub const YAWN_S: f64 = 1.8;
+/// Dormida, respira hondo cada tanto; pasado un rato, ya ni eso: se queda
+/// quieta y no cuesta nada, aunque el usuario tarde horas en volver.
+const BREATH_EVERY_S: f64 = 12.0;
+pub const BREATH_S: f64 = 3.6;
+/// Tan despacio que le bastan pocos frames.
+pub const BREATH_FPS: f64 = 12.0;
+const BREATHS: usize = 25;
 /// Recién dormida, se asusta: los ojos muy abiertos antes de saludar.
 const STARTLE_S: f64 = 0.45;
 const JUST_ASLEEP_S: f64 = 30.0;
@@ -266,6 +273,22 @@ impl Mascot {
         self.entered + self.sleep_after
     }
 
+    /// Cuándo empieza cada respiración.
+    fn breaths(&self) -> impl Iterator<Item = f64> + '_ {
+        let first = self.sleep_at() + DOZE_S + 1.0;
+        (0..BREATHS).map(move |i| first + i as f64 * BREATH_EVERY_S)
+    }
+
+    /// La respiración de `now`: los segundos que lleva.
+    fn breathing(&self, now: f64) -> Option<f64> {
+        self.breaths().map(|b| now - b).find(|t| (0.0..BREATH_S).contains(t))
+    }
+
+    /// Dormida del todo: respire o no, nada más va a cambiar.
+    pub fn asleep(&self, now: f64) -> bool {
+        self.greet_at.is_none() && now >= self.sleep_at() + DOZE_S
+    }
+
     fn yawn_at(&self) -> f64 {
         (self.sleep_at() - YAWN_S).max(self.entered)
     }
@@ -345,7 +368,7 @@ impl Mascot {
             look: look * (1.0 - asleep),
             // Al mirar a un lado, la cabeza va un poco detrás.
             tilt: 4.0 * look * (1.0 - asleep),
-            stretch: 0.07 * yawn,
+            stretch: 0.07 * yawn + self.breathing(now).map_or(0.0, breath),
             asleep,
             mouth: yawn,
             cheeks: 0.75 + (0.5 - 0.75) * asleep,
@@ -367,6 +390,7 @@ impl Mascot {
             }
         }
         v.extend([self.yawn_at(), self.sleep_at(), self.sleep_at() + DOZE_S]);
+        v.extend(self.breaths().flat_map(|b| [b, b + BREATH_S]));
         v
     }
 
@@ -384,6 +408,7 @@ impl Mascot {
         }
         let dozing = (self.yawn_at()..self.sleep_at() + DOZE_S).contains(&now);
         dozing
+            || self.breathing(now).is_some()
             || self.blinks().take_while(|(b, _)| *b <= now).any(|(b, glance)| {
                 let g = b + BLINK_S;
                 now < g
@@ -415,6 +440,14 @@ impl Mascot {
     pub fn greeting_done(&self, now: f64) -> bool {
         self.greet_at.is_some_and(|(g, how)| now >= g + how.secs())
     }
+}
+
+/// Lo que se hincha a los `t` segundos de empezar a respirar: coge aire y lo
+/// suelta más despacio.
+fn breath(t: f64) -> f32 {
+    let (t, whole) = (t as f32, BREATH_S as f32);
+    let top = 0.4 * whole;
+    0.16 * smoothstep(t / top) * (1.0 - smoothstep((t - top) / (whole - top)))
 }
 
 /// Xorshift32: los intervalos de los parpadeos, sin dependencias.
@@ -471,8 +504,7 @@ mod tests {
         let p = m.pose(SLEEP_AFTER_S + DOZE_S);
         assert_eq!((p.asleep, p.open), (1.0, 0.0));
         assert!((p.cheeks - 0.5).abs() < 1e-6);
-        assert_eq!(m.next_change(SLEEP_AFTER_S + DOZE_S), None);
-        assert!(!m.animating(SLEEP_AFTER_S + 30.0));
+        assert!(m.asleep(SLEEP_AFTER_S + DOZE_S) && !m.asleep(SLEEP_AFTER_S));
         assert!(m.next_change(1.0).is_some_and(|t| t > 1.0));
     }
 
@@ -487,6 +519,23 @@ mod tests {
         assert!(m.greeting_done(120.0 + GREET_S));
         assert_eq!(m.next_change(120.5), Some(120.0 + GREET_S));
         assert!(m.animating(120.1) && !m.animating(120.2), "quieta mientras sonríe");
+    }
+
+    #[test]
+    fn breathes_now_and_then_and_then_lies_still() {
+        let m = Mascot::new(0.0, 3, SLEEP_AFTER_S);
+        let first = SLEEP_AFTER_S + DOZE_S + 1.0;
+        assert_eq!(m.next_change(SLEEP_AFTER_S + DOZE_S), Some(first));
+        assert!(m.animating(first + 0.1) && m.asleep(first + 0.1));
+        assert!(m.pose(first + 0.4 * BREATH_S).stretch > 0.15);
+        assert!(!m.animating(first + BREATH_S) && m.pose(first + BREATH_S + 0.01).stretch == 0.0);
+        // Se mueve menos de un tercio del tiempo, y unos minutos.
+        let moving = (0..3600).filter(|s| m.animating(first + *s as f64)).count();
+        assert!((50..=100).contains(&moving), "{moving}");
+        assert_eq!(m.next_change(first + BREATHS as f64 * BREATH_EVERY_S), None);
+        // Entre un frame y el siguiente no llega a crecer un 2 %.
+        let steps: Vec<f32> = (0..=44).map(|i| breath(i as f64 / BREATH_FPS)).collect();
+        assert!(steps.windows(2).all(|w| (w[0] - w[1]).abs() < 0.02), "{steps:?}");
     }
 
     #[test]
