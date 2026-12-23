@@ -540,9 +540,10 @@ pub struct Settings {
     /// El ecualizador del notch cerrado.
     #[serde(deserialize_with = "or_bool::<_, true>")]
     pub equalizer: bool,
-    /// Claude Code conectado: manda lo que diga su archivo de ajustes.
-    #[serde(deserialize_with = "or_bool::<_, false>")]
-    pub claude_link: bool,
+    /// Los ayudantes de IA conectados: manda lo que diga el archivo de cada
+    /// uno.
+    #[serde(deserialize_with = "lenient")]
+    pub agent_links: crate::agent_hooks::Links,
     #[serde(deserialize_with = "lenient")]
     pub agents: AgentSettings,
     /// La miniatura del vídeo que suena en el notch cerrado (D161).
@@ -602,7 +603,7 @@ impl Default for Settings {
             mascot_after_s: 90,
             lyrics_online: true,
             equalizer: true,
-            claude_link: false,
+            agent_links: crate::agent_hooks::Links::default(),
             agents: AgentSettings::default(),
             video_thumb: true,
             clock_date: false,

@@ -762,13 +762,50 @@ fn devices_section(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings, 
     }
 }
 
-/// Los ayudantes de IA: conectar Claude Code y de qué avisa.
+/// Conectar los ayudantes de IA: Claude Code y los demás que haya en este PC.
+fn agent_links(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, links: &mut notchi_core::agent_hooks::Links) {
+    use notchi_core::agent_hooks::Helper;
+    let found = crate::agent_link::found();
+    let shown = |h: &Helper| *h == Helper::Claude || found.get(*h) || links.get(*h);
+    let shown: Vec<Helper> = Helper::ALL.into_iter().filter(shown).collect();
+    // Codex no lanza un hook nuevo hasta que se aprueba allí.
+    let approve = |h: Helper| h == Helper::Codex && links.get(h);
+    let kinds: Vec<RowKind> = shown
+        .iter()
+        .map(|h| if approve(*h) { RowKind::TwoLine } else { RowKind::Plain })
+        .collect();
+    let subs: Vec<Option<&str>> = shown
+        .iter()
+        .map(|h| {
+            approve(*h).then_some(t!(
+                "Apruébelo una vez en Codex, con /hooks",
+                "Approve it once in Codex, with /hooks"
+            ))
+        })
+        .collect();
+    let rows = p.card(ui, ctl, &kinds);
+    for ((h, r), sub) in shown.into_iter().zip(rows).zip(subs) {
+        let key = format!("set.agents.{}", h.id());
+        switch_row(ui, ctl, r, &key, None, h.name(), sub, links.at(h));
+    }
+    p.note(
+        ui,
+        ctl,
+        t!(
+            "Añade unas líneas a los ajustes de cada uno, y las quita al apagarlo. Notchi solo usa la clase de paso y el nombre de la carpeta; el resto lo descarta.",
+            "Adds a few lines to the settings of each one, and removes them when you turn it off. Notchi only uses the kind of step and the folder's name, and drops the rest."
+        ),
+    );
+}
+
+/// Los ayudantes de IA: a cuáles se conecta y de qué avisan.
 fn agents(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
     use notchi_core::settings::DONE_AFTER_MAX;
     p.header(ui, ctl, t!("Ayudantes de IA", "AI helpers"));
+    agent_links(ui, ctl, p, &mut s.agent_links);
     let a = &mut s.agents;
-    let mut kinds = vec![RowKind::TwoLine];
-    if s.claude_link {
+    let mut kinds = Vec::new();
+    if s.agent_links.any() {
         kinds.push(RowKind::Plain);
         if a.done {
             kinds.push(RowKind::Plain);
@@ -776,19 +813,8 @@ fn agents(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
         kinds.extend([RowKind::Plain; 2]);
     }
     let rows = p.card(ui, ctl, &kinds);
-    let linked = s.claude_link;
-    switch_row(
-        ui,
-        ctl,
-        rows[0],
-        "set.agents.claude",
-        Some((Icon::Lyrics, Color::hex(0xD97757))),
-        "Claude Code",
-        Some(t!("Le cuenta a Notchi por dónde va", "Lets Notchi know how it is getting on")),
-        &mut s.claude_link,
-    );
-    if linked {
-        let mut rest = rows[1..].iter();
+    if !rows.is_empty() {
+        let mut rest = rows.iter();
         let mut next = || *rest.next().unwrap_or(&rows[0]);
         let timed = a.done;
         let title = t!("Avisar cuando acabe", "Tell me when it is done");
@@ -808,14 +834,6 @@ fn agents(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
         let title = t!("Con un sonido", "With a sound");
         switch_row(ui, ctl, next(), "set.agents.sound", None, title, None, &mut a.sound);
     }
-    p.note(
-        ui,
-        ctl,
-        t!(
-            "Añade unas líneas a los ajustes de Claude Code, y las quita al apagarlo. Notchi solo usa la clase de paso y el nombre de la carpeta; el resto lo descarta.",
-            "Adds a few lines to Claude Code's settings, and removes them when you turn it off. Notchi only uses the kind of step and the folder's name, and drops the rest."
-        ),
-    );
 }
 
 fn notices(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
