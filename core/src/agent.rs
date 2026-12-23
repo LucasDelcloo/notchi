@@ -100,6 +100,8 @@ impl Signal {
     /// El paso que describe el JSON de un hook de `who`. `None` si no hay
     /// nada que contar.
     pub fn from_hook(who: &str, json: &[u8]) -> Option<Signal> {
+        // PowerShell, con el que Cursor lanza los suyos, pone una marca delante.
+        let json = json.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(json);
         let h: Hook = serde_json::from_slice(json).ok()?;
         if who == "claude" && h.cursor_version.is_some() {
             // Lo que hace Cursor no lo hizo Claude Code.
@@ -456,6 +458,8 @@ mod tests {
         assert_eq!(act(r#""hook_event_name":"stop","status":"aborted""#), Some(Act::Gone));
         assert_eq!(act(r#""hook_event_name":"stop","status":"error""#), Some(Act::Fail));
         assert_eq!(act(r#""hook_event_name":"sessionEnd""#), Some(Act::Gone));
+        let marked = "\u{feff}{\"hook_event_name\":\"stop\"}\r\n";
+        assert!(Signal::from_hook("cursor", marked.as_bytes()).is_some());
     }
 
     #[test]
