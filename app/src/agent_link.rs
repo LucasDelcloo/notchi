@@ -12,6 +12,7 @@ use notchi_core::agent::{NoticeKind, Signal};
 use notchi_core::agent_hooks::{is_blank, linked_exe, rewrite, Helper, Links};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::Storage::FileSystem::{GetLongPathNameW, GetShortPathNameW};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_COPYDATA};
 
@@ -175,7 +176,12 @@ fn change(h: Helper, on: bool) -> Result<(), NoticeKind> {
     if !on && !linked {
         return Ok(());
     }
-    let exe = on.then(|| crate::autostart::wanted_target().display().to_string());
+    let mut exe = on.then(|| crate::autostart::wanted_target().display().to_string());
+    if h == Helper::Antigravity {
+        // Lo lanza con `cmd` y no se sabe qué hace con las comillas: mejor un
+        // camino que no las necesite.
+        exe = exe.map(|e| if e.contains(' ') { other_name(&e, GetShortPathNameW) } else { e });
+    }
     let new = rewrite(h, &text, exe.as_deref()).ok_or(NoticeKind::Unreadable)?;
     // Un enlace (ajustes en un repositorio propio) sigue siendo un enlace.
     let real = std::fs::canonicalize(&path).unwrap_or(path);
@@ -204,6 +210,19 @@ fn change(h: Helper, on: bool) -> Result<(), NoticeKind> {
     Ok(())
 }
 
+/// `path` con sus nombres cortos (8.3) o largos, o tal cual si no tiene.
+fn other_name(path: &str, get: unsafe fn(PCWSTR, Option<&mut [u16]>) -> u32) -> String {
+    let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
+    let mut out = [0u16; 1024];
+    // SAFETY: `wide` acaba en cero y vive durante la llamada; `out` lleva su
+    // largo.
+    let n = unsafe { get(PCWSTR(wide.as_ptr()), Some(&mut out)) } as usize;
+    if n == 0 || n >= out.len() {
+        return path.into();
+    }
+    String::from_utf16_lossy(&out[..n])
+}
+
 /// Conectado, pero a un Notchi que ya no está (otra versión, otra carpeta):
 /// se apunta a este. Una compilación de desarrollo no se apropia del enlace
 /// de otro Notchi que sí existe.
@@ -223,8 +242,25 @@ fn heal(h: Helper) {
 pub fn forget_inside(root: &Path) {
     for h in Helper::ALL {
         let ours = current(h).and_then(|(_, text)| linked_exe(h, &text));
+        let ours = ours.map(|exe| other_name(&exe, GetLongPathNameW));
         if ours.is_some_and(|exe| notchi_core::addon::run_value_inside(&format!("\"{exe}\""), root)) {
             let _ = change(h, false);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_short_name_goes_back_to_the_long_one() {
+        let dir = std::env::temp_dir().join(format!("notchi short {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let long = other_name(&dir.display().to_string(), GetLongPathNameW);
+        let short = other_name(&long, GetShortPathNameW);
+        assert_eq!(other_name(&short, GetLongPathNameW), long);
+        assert_eq!(other_name(r"C:\no such\file.exe", GetShortPathNameW), r"C:\no such\file.exe");
+        std::fs::remove_dir(&dir).unwrap();
     }
 }
