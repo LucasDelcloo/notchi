@@ -76,6 +76,21 @@ pub enum Extra {
     Bolt,
     Note,
     Heart,
+    /// Mientras trabaja un ayudante de IA: no van de paso, se quedan.
+    Dots,
+    Page,
+    Pencil,
+    Prompt,
+    Lens,
+    Question,
+}
+
+impl Extra {
+    /// Si se queda mientras dure, en vez de aparecer e irse sola.
+    pub fn stays(self) -> bool {
+        use Extra::*;
+        matches!(self, Dots | Page | Pencil | Prompt | Lens | Question)
+    }
 }
 
 /// Cómo está la mascota en un instante.

@@ -276,6 +276,17 @@ pub const LOW_THRESHOLD_RANGE: (u8, u8) = (5, 50);
 /// Lo más que puede tardar un ayudante sin que se diga que acabó (s).
 pub const DONE_AFTER_MAX: u32 = 600;
 
+/// Cuánto se ve a la mascota haciendo lo mismo que un ayudante de IA.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AgentShow {
+    Never,
+    /// Un vistazo cuando cambia de paso.
+    #[default]
+    Glances,
+    /// Mientras trabaja, en vez del reloj.
+    Always,
+}
+
 /// Lo que se dice de un ayudante de IA.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -291,6 +302,8 @@ pub struct AgentSettings {
     pub waits: bool,
     #[serde(deserialize_with = "or_bool::<_, false>")]
     pub sound: bool,
+    #[serde(deserialize_with = "lenient")]
+    pub show: AgentShow,
 }
 
 impl Default for AgentSettings {
@@ -300,6 +313,7 @@ impl Default for AgentSettings {
             done_after_s: 30,
             waits: true,
             sound: false,
+            show: AgentShow::Glances,
         }
     }
 }

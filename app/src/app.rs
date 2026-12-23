@@ -1514,6 +1514,8 @@ impl App {
                 // También la red del Pomodoro: tras dormir el PC, su
                 // temporizador puede haberse perdido. Antes que el agua: si
                 // vencen a la vez, el aviso espera a que se cierre el notch.
+                // Un ayudante del que no se supo más.
+                self.play_along();
                 self.pomodoro_tick();
                 self.check_tasks();
                 self.check_water();
@@ -3229,6 +3231,11 @@ impl App {
         if old.follow_rusty_skin != new.follow_rusty_skin {
             self.refresh_skin();
         }
+        if (old.agents.show, old.mascot, old.minimal) != (new.agents.show, new.mascot, new.minimal) {
+            // De nuevo, según lo que se acaba de elegir.
+            self.st.visits.release(clock::mono());
+            self.arm_visit();
+        }
         let e = settings_effects(&old, &new, self.st.page);
         if old.devices.enabled && !new.devices.enabled {
             self.st.forget_devices();
@@ -3448,6 +3455,7 @@ impl App {
         if self.free_for_visit() && self.st.visits.now_free(clock::mono()) {
             self.arm_visit();
         }
+        self.play_along();
     }
 
     /// `TIMER_VISIT` al final de la visita; si ya terminó, vuelve el cerrado,
@@ -3463,7 +3471,8 @@ impl App {
                 self.sync_hover_timer();
             }
             self.schedule_rest();
-        } else if let Some(v) = self.st.visits.showing() {
+            self.play_along();
+        } else if let Some(v) = self.st.visits.showing().filter(|v| !v.stays()) {
             unsafe {
                 SetTimer(self.hwnd, TIMER_VISIT, (((v.until() - now) * 1000.0).ceil() as u32).max(1), None);
             }
@@ -3556,13 +3565,40 @@ impl App {
     /// Un paso de un ayudante de IA. En el log, sin nombres de carpetas.
     fn on_agent(&mut self, s: &notchi_core::agent::Signal) {
         let now = clock::mono();
-        if let Some(n) = self.st.agents.on(s, now, &self.st.settings.agents) {
+        let notice = self.st.agents.on(s, now, &self.st.settings.agents);
+        self.play_along();
+        if let Some(n) = notice {
             pinfo!("agents: {:?}", n.kind);
+            let proud = matches!(n.kind, notchi_core::agent::NoticeKind::Done(_));
             if self.alert_must_wait() {
                 self.st.agents.later(n, s.session, now);
             } else {
                 self.show_agent(n);
             }
+            if proud && self.st.settings.agents.show != notchi_core::settings::AgentShow::Never {
+                // Sale tras el aviso.
+                self.offer_visit(Moment::Proud);
+            }
+        }
+    }
+
+    /// La mascota hace lo mismo que el ayudante que se movió el último, según
+    /// los ajustes. En minimalista no se queda: el notch dejaría de serlo.
+    fn play_along(&mut self) {
+        use notchi_core::settings::AgentShow;
+        let now = clock::mono();
+        let s = &self.st.settings;
+        let show = if s.mascot { s.agents.show } else { AgentShow::Never };
+        let stays = show == AgentShow::Always && !s.minimal;
+        let free = self.free_for_visit();
+        self.st.visits.here = self.st.mascot.is_some();
+        let changed = match self.st.agents.doing(now).filter(|_| show != AgentShow::Never) {
+            None => self.st.visits.release(now),
+            Some(act) if stays => free && !self.hovering && self.st.visits.stay(act, now),
+            Some(act) => self.st.visits.glance(act, free, now),
+        };
+        if changed {
+            self.arm_visit();
         }
     }
 
@@ -3932,8 +3968,13 @@ fn draw_mode(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect) {
         Mode::Hud(k) => activities::draw_hud(ui, body, k),
         Mode::Rest => {
             if let Some(v) = st.visits.showing() {
-                crate::mascot::draw_mascot(ui, body, v.pose(clock::mono(), st.mascot_look));
-                ui.request_live();
+                let pose = v.pose(clock::mono(), st.mascot_look);
+                crate::mascot::draw_mascot(ui, body, pose);
+                if v.stays() && pose.hidden == 0.0 {
+                    ui.request_live_fps(notchi_core::visit::STAY_FPS);
+                } else {
+                    ui.request_live();
+                }
             } else if let Some(m) = &st.mascot {
                 let now = clock::mono();
                 crate::mascot::draw_mascot(ui, body, m.pose(now));

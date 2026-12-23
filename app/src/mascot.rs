@@ -2,7 +2,7 @@
 //! cuerpo del notch cerrado, de 150×30: dos ojos redondos con pupila,
 //! mofletes en el coral del Pomodoro, ojos en arco al dormir y al saludar.
 
-use crate::gfx::TextStyle;
+use crate::gfx::{TextStyle, Weight};
 use crate::icons::Icon;
 use crate::ui::Ui;
 use notchi_core::geom::{palette, Color, Point, Rect};
@@ -37,9 +37,13 @@ const EXTRA_DX: f32 = 38.0;
 const EXTRA_D: f32 = 10.0;
 
 /// Lo que se ve junto a la cara, por donde va en `t` (0 a 1).
-fn draw_extra(ui: &mut Ui, c: Point, extra: Extra, t: f32) {
-    // Aparece y se va sin saltos.
-    let alpha = (t.min(1.0 - t) * 6.0).clamp(0.0, 1.0);
+fn draw_extra(ui: &mut Ui, c: Point, extra: Extra, t: f32, hidden: f32) {
+    // Aparece y se va sin saltos; la que se queda, con la mascota.
+    let alpha = if extra.stays() {
+        1.0 - hidden
+    } else {
+        (t.min(1.0 - t) * 6.0).clamp(0.0, 1.0)
+    };
     let icon = |ui: &mut Ui, icon: Icon, x: f32, y: f32, d: f32, color: Color| {
         ui.c.icon(icon, Rect::from_center(Point::new(x, y), d, d), color.with_alpha(alpha));
     };
@@ -63,6 +67,44 @@ fn draw_extra(ui: &mut Ui, c: Point, extra: Extra, t: f32) {
         Extra::Bolt => icon(ui, Icon::Bolt, c.x + EXTRA_DX, c.y, EXTRA_D, Color::hex(0x30D158)),
         Extra::Note => icon(ui, Icon::Music, c.x + EXTRA_DX, up, EXTRA_D, Color::white(0.9)),
         Extra::Heart => glyph(ui, "\u{2665}", c.x + EXTRA_DX, up, Color::hex(0xFF375F)),
+        // Tres puntos que se encienden por turnos.
+        Extra::Dots => {
+            for i in 0..3 {
+                let lit = (1.0 - (t * 4.0 - i as f32 - 0.5).abs()).clamp(0.0, 1.0);
+                let at = Point::new(c.x + EXTRA_DX - 4.0 + 5.0 * i as f32, c.y - 1.5 * lit);
+                ui.c.fill_circle(at, 1.6, Color::white((0.35 + 0.6 * lit) * alpha));
+            }
+        }
+        Extra::Page => icon(ui, Icon::File, c.x + EXTRA_DX, c.y, 13.0, Color::white(0.9)),
+        // La raya crece debajo del lápiz.
+        Extra::Pencil => {
+            let ink = Color::hex(0xFF9F0A).with_alpha(alpha);
+            let tip = Point::new(c.x + EXTRA_DX - 3.0 + 5.0 * t, c.y + 4.5);
+            ui.c.line(tip, Point::new(tip.x + 5.0, tip.y - 8.0), ink, 2.4);
+            let line = Color::white(0.55 * alpha);
+            ui.c.line(Point::new(c.x + EXTRA_DX - 5.0, c.y + 6.5), Point::new(tip.x, c.y + 6.5), line, 1.2);
+        }
+        Extra::Prompt => {
+            let (x, ink) = (c.x + EXTRA_DX - 5.0, Color::hex(0x30D158).with_alpha(alpha));
+            ui.c.line(Point::new(x, c.y - 4.0), Point::new(x + 4.0, c.y), ink, 1.7);
+            ui.c.line(Point::new(x + 4.0, c.y), Point::new(x, c.y + 4.0), ink, 1.7);
+            if t < 0.6 {
+                ui.c.line(Point::new(x + 6.5, c.y + 4.0), Point::new(x + 12.0, c.y + 4.0), ink, 1.7);
+            }
+        }
+        Extra::Lens => {
+            let (at, ink) = (
+                Point::new(c.x + EXTRA_DX - 2.0 + 4.0 * t, c.y - 1.5),
+                palette::WATER.with_alpha(alpha),
+            );
+            ui.c.arc(at, 3.8, 0.0, 1.0, ink, 1.6);
+            ui.c.line(Point::new(at.x + 2.8, at.y + 2.8), Point::new(at.x + 6.0, at.y + 6.0), ink, 2.0);
+        }
+        Extra::Question => {
+            let st = TextStyle::new(15.0).weight(Weight::Semibold);
+            let st = st.color(palette::ORANGE.with_alpha(alpha)).center();
+            ui.c.text("?", Rect::from_center(Point::new(c.x + EXTRA_DX, c.y), 16.0, 20.0), &st);
+        }
     }
 }
 
@@ -92,7 +134,7 @@ fn draw_lid(ui: &mut Ui, eye: Point, bend: f32, ink: Color) {
 /// la barbilla: lo que pesa se queda abajo.
 pub fn draw_mascot(ui: &mut Ui, body: Rect, pose: Pose) {
     if let Some((extra, t)) = pose.extra {
-        draw_extra(ui, body.center(), extra, t);
+        draw_extra(ui, body.center(), extra, t, pose.hidden);
     }
     if pose.hidden > 0.0 {
         // Asomada al borde de abajo: lo que queda fuera del notch no se ve.

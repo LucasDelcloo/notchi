@@ -3,6 +3,7 @@
 //! Cada una es una función pura del tiempo y se acaba sola: entre visitas no
 //! hay nada que mover ni temporizador en marcha.
 
+use crate::agent::Act;
 use crate::mascot::{ducking, hops, rising, Extra, Pose, DUCK_S, ENTER_S, MORPH_S};
 use crate::settings::MascotMood;
 
@@ -13,6 +14,11 @@ pub const WAIT_S: f64 = 15.0;
 pub const HOVER_S: f64 = 0.9;
 /// La música no la trae más de una vez en este tiempo.
 pub const MUSIC_GAP_S: f64 = 600.0;
+/// Entre dos vistazos a lo que hace un ayudante de IA: cambia de paso cada
+/// pocos segundos, y el reloj también hace falta.
+pub const WORK_GAP_S: f64 = 25.0;
+/// Los frames por segundo de una que se queda: puede ser un buen rato.
+pub const STAY_FPS: f64 = 12.0;
 /// Caricias seguidas que la marean, y en cuánto tiempo.
 const DIZZY_PETS: usize = 4;
 const PETS_S: f64 = 2.5;
@@ -35,7 +41,12 @@ pub enum Moment {
     /// Una caricia (un clic), y demasiadas.
     Petted,
     Dizzy,
+    /// Lo que hace un ayudante de IA.
+    Work(Act),
 }
+
+/// Lo que se ve de un ayudante; acabar o irse no es estar haciendo algo.
+const WORKS: [Act; 6] = [Act::Think, Act::Read, Act::Write, Act::Run, Act::Web, Act::Wait];
 
 impl Moment {
     pub const ALL: [Moment; 8] = [
@@ -59,6 +70,7 @@ impl Moment {
             Moment::Curious => 2.5,
             Moment::Petted => 1.4,
             Moment::Dizzy => 1.8,
+            Moment::Work(_) => 3.2,
         }
     }
 
@@ -152,6 +164,88 @@ impl Moment {
                 tilt: 6.0 * (t * 6.0 - 0.8).sin() * (1.0 - p),
                 ..Pose::awake()
             },
+            Moment::Work(act) => work_pose(act, t),
+        }
+    }
+}
+
+/// Lo que hace con un ayudante de IA a los `t` segundos; se repite, así que
+/// vale para un vistazo y para quedarse.
+fn work_pose(act: Act, t: f32) -> Pose {
+    let on = smooth(t / 0.3);
+    let each = |secs: f32| (t / secs).fract();
+    let with = |extra: Extra, phase: f32| Some((extra, phase));
+    // Parpadea cada tanto, haga lo que haga.
+    let open = blink((t + 1.4).rem_euclid(4.1) - 2.0);
+    let awake = Pose { open, ..Pose::awake() };
+    match act {
+        // Mira arriba y ladea la cabeza a un lado y al otro.
+        Act::Think => {
+            let side = (t * 0.9).sin();
+            Pose {
+                look: 0.8 * on * side,
+                look_y: -on,
+                tilt: 7.0 * on * side,
+                extra: with(Extra::Dots, each(1.6)),
+                ..awake
+            }
+        }
+        // Los ojos recorren un renglón y vuelven al principio.
+        Act::Read => {
+            let line = each(1.5);
+            let x = if line < 0.85 {
+                line / 0.85
+            } else {
+                1.0 - smooth((line - 0.85) / 0.15)
+            };
+            Pose {
+                look: on * (2.0 * x - 1.0),
+                look_y: 0.6 * on,
+                extra: with(Extra::Page, 0.5),
+                ..awake
+            }
+        }
+        // Escribe a tirones: la cabeza sigue al lápiz.
+        Act::Write => {
+            let stroke = (t * 9.0).sin() * smooth((each(1.8) * 1.8 - 0.1) / 0.2) * smooth((1.5 - each(1.8) * 1.8) / 0.2);
+            Pose {
+                look: on,
+                look_y: 0.8 * on,
+                tilt: 5.0 * on,
+                bob: 0.5 * on * stroke,
+                extra: with(Extra::Pencil, 0.5 + 0.5 * stroke),
+                ..awake
+            }
+        }
+        // Un trote en el sitio.
+        Act::Run => Pose {
+            bob: -1.6 * on * (t * 7.0).sin().abs(),
+            tilt: 3.0 * on * (t * 7.0).cos(),
+            stretch: 0.04 * on * (t * 14.0).sin(),
+            extra: with(Extra::Prompt, each(1.0)),
+            ..awake
+        },
+        // Los ojos van detrás de la lupa.
+        Act::Web => {
+            let side = (t * 2.2).sin();
+            Pose {
+                look: on * side,
+                look_y: 0.4 * on * (t * 4.4).sin(),
+                sway: 1.2 * on * side,
+                extra: with(Extra::Lens, 0.5 + 0.5 * side),
+                ..awake
+            }
+        }
+        // Mira al usuario, y da un saltito cada dos segundos.
+        Act::Wait | Act::Done | Act::Fail | Act::Gone => {
+            let (bob, stretch) = hops(each(2.0) * 2.0, 0.5, 3.0, 1);
+            Pose {
+                bob: on * bob,
+                stretch: on * stretch,
+                wide: 0.6 * on,
+                extra: with(Extra::Question, 0.5),
+                ..awake
+            }
         }
     }
 }
@@ -227,6 +321,11 @@ impl Visit {
         self.until
     }
 
+    /// Se queda hasta que se le diga.
+    pub fn stays(&self) -> bool {
+        self.until.is_infinite()
+    }
+
     pub fn done(&self, now: f64) -> bool {
         now >= self.until
     }
@@ -241,9 +340,61 @@ pub struct Visits {
     waiting: Option<(Moment, f64)>,
     pets: Vec<f64>,
     last_music: Option<f64>,
+    last_work: Option<(Act, f64)>,
 }
 
 impl Visits {
+    /// Un vistazo a lo que hace un ayudante de IA: si cambió, si no hay otra
+    /// visita y no demasiado seguido. `true` si sale.
+    pub fn glance(&mut self, act: Act, free: bool, now: f64) -> bool {
+        let soon = self.last_work.is_some_and(|(a, t)| a == act || now - t < WORK_GAP_S);
+        if soon || !free || self.showing.is_some() || !WORKS.contains(&act) {
+            return false;
+        }
+        self.last_work = Some((act, now));
+        self.showing = Some(Visit::new(Moment::Work(act), now, self.here));
+        true
+    }
+
+    /// Se queda haciendo lo mismo que el ayudante, tras la visita que haya.
+    /// `true` si cambia algo.
+    pub fn stay(&mut self, act: Act, now: f64) -> bool {
+        let moment = Moment::Work(act);
+        if !WORKS.contains(&act) || self.showing.is_some_and(|v| !v.stays() || v.moment == moment) {
+            return false;
+        }
+        self.showing = Some(Visit {
+            until: f64::INFINITY,
+            ..self.next(moment, now)
+        });
+        true
+    }
+
+    /// El ayudante acabó: la que se quedaba se va. `true` si había una.
+    pub fn release(&mut self, now: f64) -> bool {
+        self.last_work = None;
+        match &mut self.showing {
+            Some(v) if v.stays() => {
+                v.until = now + if v.leaves { DUCK_S } else { 0.0 };
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Una visita que sigue desde la cara de la que se ve.
+    fn next(&self, moment: Moment, now: f64) -> Visit {
+        let new = Visit::new(moment, now, self.here);
+        match self.showing {
+            Some(v) => Visit {
+                before: Some((v.moment, (now - v.t0).max(0.0), v.hidden(now))),
+                t0: now,
+                ..new
+            },
+            None => new,
+        }
+    }
+
     pub fn showing(&self) -> Option<Visit> {
         self.showing
     }
@@ -293,11 +444,7 @@ impl Visits {
         } else {
             Moment::Petted
         };
-        let before = self.showing.map(|v| (v.moment, (now - v.t0).max(0.0), v.hidden(now)));
-        self.showing = Some(Visit {
-            before,
-            ..Visit::new(m, now, self.here)
-        });
+        self.showing = Some(self.next(m, now));
     }
 
     /// El puntero llegó al notch: la visita se acorta.
@@ -492,6 +639,63 @@ mod tests {
         all.hurry(1.0);
         let v = all.showing().unwrap();
         assert_eq!((hidden(&v, 1.0 + HOVER_S - DUCK_S), hidden(&v, 1.0 + HOVER_S)), (0.0, 1.0));
+    }
+
+    #[test]
+    fn a_glance_at_the_helper_now_and_then() {
+        let mut v = Visits::default();
+        assert!(!v.glance(Act::Read, false, 0.0), "con el notch ocupado, no");
+        assert!(v.glance(Act::Read, true, 1.0));
+        assert!(!v.glance(Act::Write, true, 2.0), "ya hay una");
+        assert!(v.tick(10.0));
+        assert!(!v.glance(Act::Write, true, 11.0), "demasiado pronto");
+        assert!(!v.glance(Act::Read, true, 90.0), "sigue igual");
+        assert!(v.glance(Act::Write, true, 1.0 + WORK_GAP_S));
+        assert!(!v.showing().unwrap().stays());
+        v.clear();
+        assert!(!v.glance(Act::Done, true, 500.0));
+        v.release(500.0);
+        assert!(v.glance(Act::Write, true, 501.0), "otro encargo");
+    }
+
+    #[test]
+    fn stays_while_the_helper_works() {
+        let mut v = Visits::default();
+        assert!(v.stay(Act::Think, 0.0) && !v.stay(Act::Think, 1.0));
+        assert!(!v.tick(5000.0));
+        let hidden = |v: &Visits, t: f64| v.showing().unwrap().pose(t, (0.0, 0.0)).hidden;
+        assert_eq!((hidden(&v, 0.0), hidden(&v, 600.0)), (1.0, 0.0));
+        // Cambiar de paso no la esconde.
+        assert!(v.stay(Act::Run, 700.0));
+        assert!((0..50).all(|i| hidden(&v, 700.0 + i as f64 / 50.0) == 0.0));
+        // Una caricia pasa, y luego vuelve a lo suyo.
+        v.pet(800.0);
+        assert!(!v.stay(Act::Run, 800.5), "termina la caricia");
+        assert!(v.tick(810.0) && v.stay(Act::Run, 810.0));
+        assert!(v.release(900.0) && v.tick(900.0 + DUCK_S));
+        assert!(!v.release(901.0));
+        // Con el puntero encima se aparta.
+        v.stay(Act::Read, 1000.0);
+        v.hurry(1001.0);
+        assert!(v.tick(1001.0 + HOVER_S));
+    }
+
+    #[test]
+    fn the_work_poses_move_without_jumps() {
+        for act in WORKS {
+            let far = |a: f32, b: f32, most: f32| (a - b).abs() > most;
+            for i in 0..1800 {
+                let (a, b) = (work_pose(act, i as f32 / 60.0), work_pose(act, (i + 1) as f32 / 60.0));
+                let jump = far(a.look, b.look, 0.4)
+                    || far(a.look_y, b.look_y, 0.35)
+                    || far(a.bob, b.bob, 0.8)
+                    || far(a.tilt, b.tilt, 1.5)
+                    || far(a.stretch, b.stretch, 0.08)
+                    || far(a.open, b.open, 0.35);
+                assert!(!jump, "{act:?} {i}: {a:?} {b:?}");
+                assert!(a.extra.is_some_and(|(e, t)| e.stays() && (0.0..=1.0).contains(&t)), "{act:?}");
+            }
+        }
     }
 
     #[test]

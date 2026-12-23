@@ -774,6 +774,9 @@ fn agents(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
             kinds.push(RowKind::Plain);
         }
         kinds.extend([RowKind::Plain; 2]);
+        if s.mascot {
+            kinds.push(RowKind::TwoLine);
+        }
     }
     let rows = p.card(ui, ctl, &kinds);
     let linked = s.claude_link;
@@ -807,6 +810,28 @@ fn agents(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
         switch_row(ui, ctl, next(), "set.agents.waits", None, title, None, &mut a.waits);
         let title = t!("Con un sonido", "With a sound");
         switch_row(ui, ctl, next(), "set.agents.sound", None, title, None, &mut a.sound);
+        if s.mascot {
+            use notchi_core::settings::AgentShow::{self, *};
+            let slot = row(
+                ui,
+                next(),
+                None,
+                t!("La mascota lo imita", "The mascot plays along"),
+                Some(match a.show {
+                    Never => t!("Sigue a lo suyo", "It minds its own business"),
+                    Glances => t!("Un vistazo cuando cambia de tarea", "A glimpse when the work changes"),
+                    Always => t!("En vez del reloj, mientras trabaja", "Instead of the clock, while it works"),
+                }),
+                SEGMENTED_W,
+                ctl.c(),
+            );
+            const SHOW: [AgentShow; 3] = [Never, Glances, Always];
+            let at = SHOW.iter().position(|v| *v == a.show).unwrap_or(1);
+            let labels = [t!("Nunca", "Never"), t!("A ratos", "At times"), t!("Siempre", "Always")];
+            if let Some(i) = segmented(ui, ctl, wid("set.agents.show"), slot, &labels, at) {
+                a.show = SHOW[i];
+            }
+        }
     }
     p.note(
         ui,
