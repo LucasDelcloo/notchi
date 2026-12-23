@@ -8,17 +8,22 @@
 //! lista desplegada. Cada control enfocable pide su turno con `focus`; el
 //! anillo azul y la lista se pintan al final (`finish`), encima de todo.
 
-use crate::gfx::TextStyle;
+use crate::gfx::{scale_about, TextStyle};
 use crate::icons::Icon;
 use crate::ui::{wid_n, CursorKind, Ui, WidgetId};
-use notchi_core::geom::{Color, Point, Rect};
+use notchi_core::fade::{Fade, SWITCH_S};
+use notchi_core::geom::{lerp, Color, Point, Rect};
 use notchi_core::i18n::Text;
-use notchi_core::settings_layout::step_value;
+use notchi_core::settings_layout::{list_move, step_value, ListMove};
 use notchi_core::settings_theme::SettingsColors;
 use std::collections::HashMap;
 
-/// Lo que dura el deslizamiento de un interruptor o de un segmento (s).
-const SLIDE_S: f32 = 0.15;
+/// Lo que tarda una lista en desplegarse y en irse (s). Se va antes: ya se
+/// ha elegido.
+const MENU_IN_S: f64 = 0.15;
+const MENU_OUT_S: f64 = 0.10;
+/// El tamaño desde el que se despliega.
+const MENU_FROM: f32 = 0.96;
 /// Mantener pulsado − o +: espera antes de repetir y ritmo de repetición (s).
 const HOLD_DELAY: f64 = 0.45;
 const HOLD_EVERY: f64 = 0.08;
@@ -52,6 +57,21 @@ struct Popup {
     selected: usize,
 }
 
+/// Dónde va la lista desplegada desde `anchor`, de `n` opciones, en una
+/// ventana de `size`: debajo de su botón si cabe; si no, encima.
+fn menu_rect(anchor: Rect, n: usize, size: (f32, f32)) -> Rect {
+    let w = anchor.w.max(160.0);
+    let h = n as f32 * MENU_ITEM_H + 8.0;
+    let x = (anchor.right() - w).clamp(8.0, (size.0 - w - 8.0).max(8.0));
+    let below = anchor.bottom() + 4.0;
+    let y = if below + h <= size.1 - 8.0 {
+        below
+    } else {
+        (anchor.y - 4.0 - h).max(8.0)
+    };
+    Rect::new(x, y, w, h)
+}
+
 #[derive(Default)]
 pub struct Ctl {
     /// El control con el foco del teclado, por su orden en el fotograma.
@@ -64,13 +84,21 @@ pub struct Ctl {
     pub focus_rect: Option<Rect>,
     counter: usize,
     ring: Option<(Rect, f32)>,
-    /// Posición animada (0 a 1, o el índice del segmento) de cada control.
-    anim: HashMap<WidgetId, f32>,
-    dt: f32,
-    last_now: Option<f64>,
+    /// Posición animada (0 a 1) de cada interruptor.
+    anim: HashMap<WidgetId, Fade>,
+    now: f64,
     /// La lista abierta este fotograma y la que se pinta al final.
     open: Option<WidgetId>,
     popup: Option<Popup>,
+    /// Cuánto se ha desplegado la lista abierta (0 a 1).
+    unfold: Option<Fade>,
+    /// La lista que se acaba de cerrar con el ratón, mientras se va.
+    leaving: Option<(Popup, Fade)>,
+    /// La opción señalada de la lista abierta (con el ratón o el teclado),
+    /// de cuántas, y dónde estaba el ratón: solo señala si se mueve.
+    cursor: usize,
+    options: usize,
+    menu_mouse: Option<Point>,
     /// La opción elegida en la lista, que su control recoge en el siguiente.
     picked: Option<(WidgetId, usize)>,
     /// El − o + que se mantiene pulsado y cuándo vuelve a contar.
@@ -87,8 +115,7 @@ impl Ctl {
     /// Al empezar cada fotograma: los colores, la hora y el tamaño de la ventana.
     pub fn begin(&mut self, colors: &'static SettingsColors, now: f64, size: (f32, f32)) {
         self.colors = Some(colors);
-        self.dt = self.last_now.map_or(0.0, |t| (now - t).clamp(0.0, 0.1) as f32);
-        self.last_now = Some(now);
+        self.now = now;
         self.size = size;
         self.counter = 0;
         self.ring = None;
@@ -104,7 +131,7 @@ impl Ctl {
     /// Tab o Mayús+Tab: el foco pasa al siguiente control (o al anterior).
     pub fn move_focus(&mut self, back: bool) {
         self.focus = notchi_core::settings_layout::next_focus(self.focus, self.count, back);
-        self.open = None;
+        self.close_menu();
     }
 
     /// Si hay una lista abierta (Escape la cierra antes que la ventana).
@@ -112,8 +139,46 @@ impl Ctl {
         self.open.is_some()
     }
 
+    /// Cierra la lista en el acto: con el teclado, o porque lo de debajo
+    /// cambia.
     pub fn close_menu(&mut self) {
         self.open = None;
+        self.leaving = None;
+    }
+
+    /// El teclado señala otra opción de la lista abierta.
+    pub fn menu_move(&mut self, m: ListMove) {
+        self.cursor = list_move(self.cursor, self.options, m);
+    }
+
+    /// El teclado elige la opción señalada.
+    pub fn menu_pick(&mut self) {
+        if let Some(id) = self.open {
+            self.picked = Some((id, self.cursor));
+            self.close_menu();
+        }
+    }
+
+    /// Abre la lista de `id`, con `selected` señalada. Con el ratón se
+    /// despliega; con el teclado aparece en el acto.
+    fn open_menu(&mut self, ui: &mut Ui, id: WidgetId, selected: usize, by_key: bool) {
+        self.close_menu();
+        self.open = Some(id);
+        self.cursor = selected;
+        self.menu_mouse = ui.input.mouse;
+        let mut unfold = Fade::still(if by_key { 1.0 } else { 0.0 });
+        unfold.aim(1.0, MENU_IN_S, self.now);
+        self.unfold = Some(unfold);
+        ui.request_repaint();
+    }
+
+    /// La lista `p` se cierra con el ratón: se va en un momento.
+    fn dismiss(&mut self, ui: &mut Ui, p: Popup) {
+        let mut fade = Fade::still(self.unfold.map_or(1.0, |f| f.at(self.now)));
+        fade.aim(0.0, MENU_OUT_S, self.now);
+        self.open = None;
+        self.leaving = Some((p, fade));
+        ui.request_repaint();
     }
 
     /// El turno de un control enfocable: si tiene el foco, deja su anillo
@@ -130,16 +195,13 @@ impl Ctl {
     }
 
     /// Lleva la animación de `id` hacia `target` y devuelve dónde está.
-    fn slide(&mut self, ui: &mut Ui, id: WidgetId, target: f32, span: f32) -> f32 {
-        let pos = self.anim.entry(id).or_insert(target);
-        let step = self.dt * span.max(1.0) / SLIDE_S;
-        if (*pos - target).abs() <= step {
-            *pos = target;
-        } else {
-            *pos += step * (target - *pos).signum();
+    fn slide(&mut self, ui: &mut Ui, id: WidgetId, target: f32) -> f32 {
+        let fade = self.anim.entry(id).or_insert(Fade::still(target));
+        fade.aim(target, SWITCH_S, self.now);
+        if !fade.done(self.now) {
             ui.request_anim();
         }
-        *pos
+        fade.at(self.now)
     }
 
     /// Al terminar el fotograma: el anillo del foco y la lista desplegada,
@@ -155,38 +217,71 @@ impl Ctl {
             // El anillo de foco de Fluent: una raya del color del texto.
             ui.c.stroke_rrect(r.inset(-3.0, -3.0), radius + 3.0, c.text, 2.0);
         }
+        if let Some((p, fade)) = self.leaving.take() {
+            if !fade.done(self.now) {
+                self.draw_menu(ui, &p, fade.at(self.now));
+                ui.request_anim();
+                self.leaving = Some((p, fade));
+            }
+        }
         if let Some(p) = self.popup.take() {
-            self.draw_popup(ui, p);
+            self.menu(ui, p);
         }
     }
 
-    fn draw_popup(&mut self, ui: &mut Ui, p: Popup) {
-        let c = self.c();
-        // Fuera de la lista, un clic la cierra sin tocar lo de debajo.
+    /// La lista abierta: el ratón señala y elige, y un clic fuera la cierra
+    /// sin tocar lo de debajo.
+    fn menu(&mut self, ui: &mut Ui, p: Popup) {
+        self.options = p.labels.len();
         let all = Rect::new(0.0, 0.0, self.size.0, self.size.1);
         if ui.interact(wid_n("set.menu.out", p.id), all, CursorKind::Arrow).clicked {
-            self.open = None;
-            ui.request_repaint();
-            return;
+            return self.dismiss(ui, p);
         }
-        let w = p.anchor.w.max(160.0);
-        let h = p.labels.len() as f32 * MENU_ITEM_H + 8.0;
-        let x = (p.anchor.right() - w).clamp(8.0, (self.size.0 - w - 8.0).max(8.0));
-        // Debajo del botón si cabe; si no, encima.
-        let below = p.anchor.bottom() + 4.0;
-        let y = if below + h <= self.size.1 - 8.0 {
-            below
-        } else {
-            (p.anchor.y - 4.0 - h).max(8.0)
-        };
-        let menu = Rect::new(x, y, w, h);
+        let menu = menu_rect(p.anchor, p.labels.len(), self.size);
+        let moved = self.menu_mouse != ui.input.mouse;
+        self.menu_mouse = ui.input.mouse;
+        for i in 0..p.labels.len() {
+            let resp = ui.interact(wid_n("set.menu.item", p.id ^ i as u64), menu_item(menu, i), CursorKind::Hand);
+            if resp.hovered && moved {
+                self.cursor = i;
+            }
+            if resp.clicked {
+                self.picked = Some((p.id, i));
+                return self.dismiss(ui, p);
+            }
+        }
+        let unfold = self.unfold.unwrap_or(Fade::still(1.0));
+        if !unfold.done(self.now) {
+            ui.request_anim();
+        }
+        self.draw_menu(ui, &p, unfold.at(self.now));
+    }
+
+    /// Pinta la lista `p`, desplegada hasta `shown` (0 a 1): crece desde su
+    /// botón mientras aparece.
+    fn draw_menu(&self, ui: &mut Ui, p: &Popup, shown: f32) {
+        let menu = menu_rect(p.anchor, p.labels.len(), self.size);
+        if shown >= 1.0 {
+            return self.menu_face(ui, p, menu);
+        }
+        let near = if menu.y >= p.anchor.y { menu.y } else { menu.bottom() };
+        let from = Point::new(p.anchor.center().x, near);
+        let bounds = menu.inset(-4.0, -8.0);
+        let (hits, now) = (&mut Vec::new(), ui.now);
+        let input = &mut *ui.input;
+        ui.c.layered(bounds, shown, scale_about(from, lerp(MENU_FROM, 1.0, shown)), |canvas| {
+            self.menu_face(&mut Ui::new(canvas, input, hits, now), p, menu);
+        });
+    }
+
+    fn menu_face(&self, ui: &mut Ui, p: &Popup, menu: Rect) {
+        let c = self.c();
         ui.c.fill_rrect(menu.offset(0.0, 4.0).inset(-2.0, -2.0), 10.0, Color::rgba(0.0, 0.0, 0.0, 0.18));
         ui.c.fill_rrect(menu, 8.0, c.segment);
         ui.c.stroke_rrect(menu, 8.0, c.border, 1.0);
         for (i, label) in p.labels.iter().enumerate() {
-            let r = Rect::new(menu.x + 4.0, menu.y + 4.0 + i as f32 * MENU_ITEM_H, menu.w - 8.0, MENU_ITEM_H);
-            let resp = ui.interact(wid_n("set.menu.item", p.id ^ i as u64), r, CursorKind::Hand);
-            if resp.hovered || i == p.selected {
+            let r = menu_item(menu, i);
+            if i == self.cursor {
                 ui.c.fill_rrect(r, BTN_R, c.hover);
             }
             // La elegida, con la raya de énfasis de Fluent.
@@ -198,13 +293,13 @@ impl Ctl {
                 Rect::new(r.x + 14.0, r.y, r.w - 20.0, r.h),
                 &TextStyle::new(14.0).color(c.text),
             );
-            if resp.clicked {
-                self.picked = Some((p.id, i));
-                self.open = None;
-                ui.request_repaint();
-            }
         }
     }
+}
+
+/// El hueco de la opción `i` en la lista `menu`.
+fn menu_item(menu: Rect, i: usize) -> Rect {
+    Rect::new(menu.x + 4.0, menu.y + 4.0 + i as f32 * MENU_ITEM_H, menu.w - 8.0, MENU_ITEM_H)
 }
 
 /// Un grupo de tarjetas: cada fila es su tarjeta, con el fondo y el borde
@@ -247,7 +342,7 @@ pub fn row(ui: &mut Ui, r: Rect, icon: Option<(Icon, Color)>, title: &str, subti
 
 /// El interruptor de Fluent (40 × 20), pegado a la derecha de `slot`, con
 /// "Activado" o "Desactivado" a su izquierda, como en Rusty Files. Devuelve
-/// el valor nuevo al pulsarlo; la bola se desliza en 150 ms.
+/// el valor nuevo al pulsarlo; la bola se desliza y frena al llegar.
 pub fn toggle_switch(ui: &mut Ui, ctl: &mut Ctl, id: WidgetId, slot: Rect, on: bool) -> Option<bool> {
     let c = ctl.c();
     let r = Rect::new(slot.right() - 40.0, slot.center().y - 10.0, 40.0, 20.0);
@@ -257,7 +352,7 @@ pub fn toggle_switch(ui: &mut Ui, ctl: &mut Ctl, id: WidgetId, slot: Rect, on: b
     let (_, key) = ctl.focus(r, r.h / 2.0);
     let flipped = resp.clicked || key == Some(CtlKey::Activate);
     let target = if on != flipped { 1.0 } else { 0.0 };
-    let t = ctl.slide(ui, id, target, 1.0);
+    let t = ctl.slide(ui, id, target);
     let shown_on = on != flipped;
     ui.c.text(
         if shown_on { &ON } else { &OFF },
@@ -375,8 +470,7 @@ pub fn dropdown(ui: &mut Ui, ctl: &mut Ctl, id: WidgetId, slot: Rect, labels: &[
         ui.c.line(tip, b, c.text2, 1.4);
     }
     if resp.clicked || key == Some(CtlKey::Activate) {
-        ctl.open = if ctl.open == Some(id) { None } else { Some(id) };
-        ui.request_repaint();
+        ctl.open_menu(ui, id, selected, !resp.clicked);
     }
     let n = labels.len();
     let mut out = match key {
@@ -526,6 +620,38 @@ mod tests {
         // Mantenido: solo cuando toca repetir.
         assert!(!stepper_fires(false, true, false, true, false));
         assert!(stepper_fires(false, true, false, true, true));
+    }
+
+    /// Las flechas señalan sin salirse, y Enter entrega la señalada a su
+    /// control y cierra la lista.
+    #[test]
+    fn a_list_is_used_with_the_keyboard() {
+        let mut ctl = Ctl {
+            open: Some(7),
+            cursor: 1,
+            options: 3,
+            ..Ctl::default()
+        };
+        ctl.menu_move(ListMove::Down);
+        ctl.menu_move(ListMove::Down);
+        assert_eq!(ctl.cursor, 2);
+        ctl.menu_pick();
+        assert_eq!(ctl.picked, Some((7, 2)));
+        assert!(!ctl.menu_open());
+        // Cerrada, Enter ya no es suyo.
+        ctl.picked = None;
+        ctl.menu_pick();
+        assert_eq!(ctl.picked, None);
+    }
+
+    #[test]
+    fn a_list_opens_below_its_button_or_above_if_it_does_not_fit() {
+        let size = (800.0, 600.0);
+        let high = menu_rect(Rect::new(600.0, 100.0, 120.0, 32.0), 4, size);
+        assert_eq!(high.y, 136.0);
+        assert_eq!(high.right(), 720.0, "alineada con el borde derecho del botón");
+        let low = menu_rect(Rect::new(600.0, 540.0, 120.0, 32.0), 4, size);
+        assert_eq!(low.bottom(), 536.0);
     }
 
     #[test]

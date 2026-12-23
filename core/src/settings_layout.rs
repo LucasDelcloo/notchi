@@ -101,6 +101,27 @@ pub fn next_focus(current: Option<usize>, count: usize, back: bool) -> Option<us
     }
 }
 
+/// A dónde va el teclado dentro de una lista desplegada.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListMove {
+    Up,
+    Down,
+    First,
+    Last,
+}
+
+/// La opción señalada tras `m`, de `count`. No da la vuelta: en los extremos
+/// se queda, como las listas de Windows.
+pub fn list_move(at: usize, count: usize, m: ListMove) -> usize {
+    let last = count.saturating_sub(1);
+    match m {
+        ListMove::Up => at.saturating_sub(1).min(last),
+        ListMove::Down => (at + 1).min(last),
+        ListMove::First => 0,
+        ListMove::Last => last,
+    }
+}
+
 /// El valor siguiente de un contador (D107): sube o baja al múltiplo de
 /// `step` más cercano en esa dirección (1 → 5 → 10, no 1 → 6 → 11),
 /// dentro de `min` y `max`.
@@ -250,6 +271,19 @@ mod tests {
         let ((fmin, fmax), (tmin, tmax)) = water_hour_ranges(21, 22);
         assert_eq!((fmin, fmax), (0, 21), "From no llega a Until");
         assert_eq!((tmin, tmax), (22, 24), "Until llega a las 24");
+    }
+
+    #[test]
+    fn the_keyboard_walks_a_list_and_stops_at_its_ends() {
+        assert_eq!(list_move(0, 3, ListMove::Down), 1);
+        assert_eq!(list_move(2, 3, ListMove::Down), 2, "no da la vuelta");
+        assert_eq!(list_move(0, 3, ListMove::Up), 0);
+        assert_eq!(list_move(2, 3, ListMove::Up), 1);
+        assert_eq!(list_move(1, 3, ListMove::First), 0);
+        assert_eq!(list_move(1, 3, ListMove::Last), 2);
+        // Una lista vacía o que se quedó corta no se sale.
+        assert_eq!(list_move(0, 0, ListMove::Last), 0);
+        assert_eq!(list_move(9, 3, ListMove::Up), 2);
     }
 
     #[test]

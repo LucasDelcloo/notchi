@@ -514,6 +514,20 @@ impl SettingsWindow {
             }
             return (Some(LRESULT(0)), true);
         }
+        // Con una lista desplegada, las teclas son suyas.
+        if self.ctl.menu_open() && k != VK_TAB {
+            use notchi_core::settings_layout::ListMove;
+            match k {
+                VK_UP | VK_LEFT => self.ctl.menu_move(ListMove::Up),
+                VK_DOWN | VK_RIGHT => self.ctl.menu_move(ListMove::Down),
+                VK_HOME => self.ctl.menu_move(ListMove::First),
+                VK_END => self.ctl.menu_move(ListMove::Last),
+                VK_SPACE | VK_RETURN => self.ctl.menu_pick(),
+                _ => return (None, false),
+            }
+            self.invalidate();
+            return done;
+        }
         match k {
             VK_TAB => {
                 let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;

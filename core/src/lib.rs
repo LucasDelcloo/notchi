@@ -7,6 +7,7 @@ pub mod cliphist;
 pub mod datetime;
 pub mod devices;
 pub mod equalizer;
+pub mod fade;
 pub mod frametime;
 pub mod geom;
 pub mod glass;
