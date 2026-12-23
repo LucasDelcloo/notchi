@@ -76,7 +76,7 @@ mod tests {
     use super::*;
 
     /// Lo que no es de ninguna sección, o no se restablece.
-    const KEPT: [&str; 7] = [
+    const KEPT: [&str; 8] = [
         "settings_version",
         "autostart",
         "autostart_asked",
@@ -85,6 +85,7 @@ mod tests {
         "lyrics_mode",
         // Conecta otro programa: restablecer no lo desconecta.
         "claude_link",
+        "agent_links",
     ];
 
     #[test]
