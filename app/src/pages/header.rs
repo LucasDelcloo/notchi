@@ -149,6 +149,25 @@ impl Default for HeaderUi {
     }
 }
 
+impl HeaderUi {
+    /// Aparta la barra de estado hacia `to`. En el modo Letras (`None`) su
+    /// sitio es otro y el muelle no se usa: se deja ya en su destino, o a
+    /// medio camino pediría frames mientras las Letras sigan abiertas. Al
+    /// salir de ellas la barra aparece ya en su sitio, como al abrir.
+    fn step_shift(&mut self, to: Option<f32>, dt: f32) {
+        let Some(to) = to else {
+            self.shift.snap(self.shift.target);
+            self.just_opened = true;
+            return;
+        };
+        if std::mem::take(&mut self.just_opened) {
+            self.shift.snap(to);
+        }
+        self.shift.set_target(to);
+        self.shift.step(dt);
+    }
+}
+
 /// Centro x de la flecha derecha para un cuerpo de ancho `body_w` (dp, relativo al cuerpo).
 pub fn arrow_right_x(body_w: f32) -> f32 {
     ARROW_RIGHT_X + (body_w - BASE_W)
@@ -268,6 +287,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect) {
     };
     h.last_t = now;
     let shift = if lyrics {
+        h.step_shift(None, dt);
         status_shift(body.w)
     } else {
         let to = if video {
@@ -276,11 +296,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect) {
             0.0
         };
         let h = &mut st.ui.header;
-        if std::mem::take(&mut h.just_opened) {
-            h.shift.snap(to);
-        }
-        h.shift.set_target(to);
-        h.shift.step(dt);
+        h.step_shift(Some(to), dt);
         h.shift.value
     };
     draw_battery_ring(ui, &st.power, Point::new(body.x + shift + BATTERY_X, cy));
@@ -438,6 +454,20 @@ fn draw_device_rings(ui: &mut Ui, st: &mut AppState, bar: &DeviceBar, at: Point)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lyrics_stop_a_moving_status_bar() {
+        let mut h = HeaderUi::default();
+        h.step_shift(Some(0.0), 0.016);
+        h.step_shift(Some(80.0), 0.016);
+        assert!(!h.shift.is_settled(), "a medio camino");
+        h.step_shift(None, 0.016);
+        assert!(h.shift.is_settled(), "si no, pide frames sin parar");
+        assert_eq!(h.shift.value, 80.0);
+        // Las Letras y la página que entra se dibujan en el mismo frame: `dt` es 0.
+        h.step_shift(Some(0.0), 0.0);
+        assert_eq!(h.shift.value, 0.0, "la página que entra ya la trae en su sitio");
+    }
 
     #[test]
     fn device_rings_stay_clear_of_the_arrow() {
