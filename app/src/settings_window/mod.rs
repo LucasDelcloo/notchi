@@ -66,7 +66,7 @@ pub enum Section {
 }
 
 impl Section {
-    #[cfg(test)]
+    #[allow(dead_code)]
     pub const ALL: [Section; 12] = [
         Section::General,
         Section::Display,
