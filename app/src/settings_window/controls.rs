@@ -54,6 +54,8 @@ struct Popup {
 
 #[derive(Default)]
 pub struct Ctl {
+    /// Las filas que se dibujan ahora no hacen nada (`enable`).
+    off: Option<Off>,
     /// El control con el foco del teclado, por su orden en el fotograma.
     pub focus: Option<usize>,
     /// Cuántos controles enfocables tuvo el último fotograma.
@@ -119,6 +121,9 @@ impl Ctl {
     /// El turno de un control enfocable: si tiene el foco, deja su anillo
     /// para el final y devuelve la tecla que le toca.
     fn focus(&mut self, r: Rect, radius: f32) -> (bool, Option<CtlKey>) {
+        if self.off.is_some() {
+            return (false, None);
+        }
         let i = self.counter;
         self.counter += 1;
         if self.focus != Some(i) {
@@ -220,6 +225,38 @@ pub fn card_box(ui: &mut Ui, r: Rect, c: &SettingsColors) {
     let radius = notchi_core::settings_layout::CARD_R;
     ui.c.fill_rrect(r, radius, c.card);
     ui.c.stroke_rrect(r.inset(0.5, 0.5), radius - 0.5, c.border, 1.0);
+}
+
+/// Lo que se guarda mientras se dibujan filas apagadas.
+struct Off {
+    mouse: Option<Point>,
+    alpha: f32,
+    hits: usize,
+}
+
+/// Cuánto se ve una fila apagada.
+const OFF_ALPHA: f32 = 0.4;
+
+impl Ctl {
+    /// De aquí en adelante, filas que sirven o que no: las que dependen de
+    /// un interruptor apagado se ven tenues y ni el ratón ni el teclado las
+    /// tocan. Quien las apaga las vuelve a encender.
+    pub fn enable(&mut self, ui: &mut Ui, on: bool) {
+        if !on && self.off.is_none() {
+            self.off = Some(Off {
+                mouse: ui.input.mouse.take(),
+                alpha: ui.c.alpha(),
+                hits: ui.hits.len(),
+            });
+            ui.c.set_alpha(OFF_ALPHA);
+        } else if on {
+            if let Some(off) = self.off.take() {
+                ui.input.mouse = off.mouse;
+                ui.c.set_alpha(off.alpha);
+                ui.hits.truncate(off.hits);
+            }
+        }
+    }
 }
 
 /// Una fila: icono monocromo (opcional; su color ya no se usa, D145),

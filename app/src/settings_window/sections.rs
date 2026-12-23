@@ -682,6 +682,8 @@ fn devices_section(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings, 
         )),
         &mut s.devices.enabled,
     );
+    let on = s.devices.enabled;
+    ctl.enable(ui, on);
     switch_row(
         ui,
         ctl,
@@ -692,6 +694,7 @@ fn devices_section(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings, 
         None,
         &mut s.devices.in_bar,
     );
+    ctl.enable(ui, true);
     switch_row(
         ui,
         ctl,
@@ -704,6 +707,7 @@ fn devices_section(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings, 
     );
 
     let rows = p.card(ui, ctl, &[RowKind::Plain; 2]);
+    ctl.enable(ui, on);
     switch_row(
         ui,
         ctl,
@@ -728,6 +732,7 @@ fn devices_section(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings, 
         &label,
     );
     s.devices.low_threshold = t as u8;
+    ctl.enable(ui, true);
 
     p.header(ui, ctl, t!("Detectados", "Detected"));
     if list.is_empty() {
@@ -993,8 +998,10 @@ fn pomodoro(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
     let title = phase_name(pm, Phase::ShortBreak).to_string();
     stepper_row(ui, ctl, rows[1], "set.pomo.short", &title, &mut pm.short_min, (1, 60, 1), &l);
     let l = format!("{} min", pm.long_min);
+    ctl.enable(ui, pm.long_every > 0);
     let title = phase_name(pm, Phase::LongBreak).to_string();
     stepper_row(ui, ctl, rows[2], "set.pomo.long", &title, &mut pm.long_min, (1, 60, 5), &l);
+    ctl.enable(ui, true);
     let l = match pm.long_every {
         0 => t!("Nunca", "Never").to_string(),
         1 => t!("Cada vez", "Every time").to_string(),
@@ -1111,6 +1118,8 @@ fn water(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
         None,
         &mut w.reminders,
     );
+    // Sin recordatorios, sus horas no hacen nada.
+    ctl.enable(ui, w.reminders);
     // Cada hora se para antes de la otra: nunca se cruzan (D108).
     let (from_range, to_range) = water_hour_ranges(w.from_hour, w.to_hour);
     let mut from = w.from_hour as u32;
@@ -1150,6 +1159,7 @@ fn water(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
         (15, 240, 15),
         &l,
     );
+    ctl.enable(ui, true);
 }
 
 fn todo(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
@@ -1169,6 +1179,7 @@ fn todo(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
         &mut t.alerts,
     );
     let l = format!("{} min", t.snooze_min);
+    ctl.enable(ui, t.alerts);
     stepper_row(
         ui,
         ctl,
@@ -1179,6 +1190,7 @@ fn todo(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
         (1, 60, 5),
         &l,
     );
+    ctl.enable(ui, true);
 }
 
 fn about(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel) {
