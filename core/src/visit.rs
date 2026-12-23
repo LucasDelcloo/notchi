@@ -3,7 +3,7 @@
 //! Cada una es una función pura del tiempo y se acaba sola: entre visitas no
 //! hay nada que mover ni temporizador en marcha.
 
-use crate::mascot::{Extra, Pose};
+use crate::mascot::{hops, Extra, Pose, MORPH_S};
 use crate::settings::MascotMood;
 
 /// Lo que espera una visita a que el notch quede libre (s).
@@ -74,13 +74,8 @@ impl Moment {
     fn pose(self, t: f64, look: (f32, f32)) -> Pose {
         let p = (t / self.secs()).clamp(0.0, 1.0) as f32;
         let t = t as f32;
-        // Un salto cada `every` segundos, cada vez más bajo.
-        let hop = |every: f32, high: f32| -(std::f32::consts::PI * t / every).sin().abs() * high * (1.0 - p);
-        let happy = Pose {
-            smile: 1.0,
-            cheeks: 0.9,
-            ..Pose::awake()
-        };
+        let morph = MORPH_S as f32;
+        let happy = Pose::happy();
         match self {
             // La gota llega, la mascota abre la boca y sonríe.
             Moment::Sip if p < 0.45 => Pose {
@@ -88,12 +83,25 @@ impl Moment {
                 extra: Some((Extra::Drop, p / 0.45)),
                 ..Pose::awake()
             },
-            Moment::Sip => happy,
-            Moment::Proud => Pose {
-                bob: hop(0.4, 4.0),
-                extra: Some((Extra::Star, p)),
-                ..happy
-            },
+            // Traga: la boca se cierra, se encoge un poco y sonríe.
+            Moment::Sip => {
+                let t = t - 0.45 * self.secs() as f32;
+                let gulp = Pose {
+                    mouth: 1.0,
+                    ..Pose::awake()
+                };
+                let (_, stretch) = hops(t, 0.6, 0.0, 0);
+                gulp.toward(Pose { stretch, ..happy }, t / morph)
+            }
+            Moment::Proud => {
+                let (bob, stretch) = hops(t, 0.45, 4.0, 4);
+                Pose {
+                    bob,
+                    stretch,
+                    extra: Some((Extra::Star, p)),
+                    ..happy
+                }
+            }
             Moment::Worried => Pose {
                 brow: smooth(p / 0.12),
                 look: 0.8 * (t * 2.4).sin(),
@@ -101,31 +109,47 @@ impl Moment {
                 cheeks: 0.4,
                 ..Pose::awake()
             },
+            // Suelta el aire: se estira y vuelve despacio.
             Moment::Relieved => Pose {
+                stretch: 0.08 * (std::f32::consts::PI * (t / 0.9).min(1.0)).sin(),
                 extra: Some((Extra::Bolt, p)),
                 ..happy
             },
-            Moment::Music => Pose {
-                bob: 1.4 * (t * 9.0).sin(),
-                sway: 1.8 * (t * 4.5).sin(),
-                extra: Some((Extra::Note, (t / 1.5).fract())),
-                ..happy
-            },
+            // La cabeza va de lado a lado y baja en cada golpe.
+            Moment::Music => {
+                let on = smooth(t / 0.4) * smooth((self.secs() as f32 - t) / 0.4);
+                let beat = (t * 4.5).sin();
+                Pose {
+                    bob: 1.4 * on * beat.abs(),
+                    sway: 1.8 * on * beat,
+                    tilt: 7.0 * on * beat,
+                    stretch: -0.05 * on * beat.abs(),
+                    extra: Some((Extra::Note, (t / 1.5).fract())),
+                    ..happy
+                }
+            }
+            // Los ojos van primero al puntero; la cabeza se ladea detrás.
             Moment::Curious => Pose {
                 open: blink(t - 1.3),
                 look: look.0,
                 look_y: look.1,
+                tilt: 8.0 * look.0 * smooth((t - 0.1) / 0.25),
                 ..Pose::awake()
             },
+            // Se aplasta bajo la mano y vuelve.
             Moment::Petted => Pose {
                 cheeks: 1.0,
                 bob: 0.8 * smooth(p / 0.1) * (1.0 - p),
+                stretch: -0.14 * smooth(t / 0.12) * smooth((0.45 - t) / 0.3),
                 extra: Some((Extra::Heart, p)),
                 ..happy
             },
             Moment::Dizzy => Pose {
+                // Al final se le pasa y abre los ojos.
+                open: smooth((t - 1.6) / 0.2),
                 spin: Some(t * 1.4),
                 sway: 2.2 * (t * 6.0).sin() * (1.0 - p),
+                tilt: 6.0 * (t * 6.0 - 0.8).sin() * (1.0 - p),
                 ..Pose::awake()
             },
         }
@@ -148,6 +172,8 @@ pub struct Visit {
     pub moment: Moment,
     t0: f64,
     until: f64,
+    /// La visita que interrumpió, y por dónde iba: su cara es la primera.
+    before: Option<(Moment, f64)>,
 }
 
 impl Visit {
@@ -156,11 +182,19 @@ impl Visit {
             moment,
             t0: now,
             until: now + moment.secs(),
+            before: None,
         }
     }
 
     pub fn pose(&self, now: f64, look: (f32, f32)) -> Pose {
-        self.moment.pose((now - self.t0).max(0.0), look)
+        let t = (now - self.t0).max(0.0);
+        let from = match self.before {
+            Some((m, t)) => m.pose(t, look),
+            // Viene de saludar, sonriendo.
+            None if self.moment == Moment::Curious => Pose::happy(),
+            None => Pose::awake(),
+        };
+        from.toward(self.moment.pose(t, look), (t / MORPH_S) as f32)
     }
 
     pub fn until(&self) -> f64 {
@@ -231,7 +265,11 @@ impl Visits {
         } else {
             Moment::Petted
         };
-        self.showing = Some(Visit::new(m, now));
+        let before = self.showing.map(|v| (v.moment, now - v.t0));
+        self.showing = Some(Visit {
+            before,
+            ..Visit::new(m, now)
+        });
     }
 
     /// El puntero llegó al notch: la visita se acorta.
@@ -374,12 +412,52 @@ mod tests {
         assert_eq!(b.update(None, false), None, "sin batería");
     }
 
+    /// Lo más que cambia la cara entre dos frames de 1/60 s.
+    fn biggest_step(a: &Pose, b: &Pose) -> f32 {
+        let ((ao, ab), (bo, bb)) = (a.lids(), b.lids());
+        [
+            ao - bo,
+            ab - bb,
+            a.mouth - b.mouth,
+            (a.bob - b.bob) / 4.0,
+            (a.sway - b.sway) / 4.0,
+            (a.tilt - b.tilt) / 8.0,
+            (a.stretch - b.stretch) * 5.0,
+        ]
+        .into_iter()
+        .fold(0.0, |m, d| m.max(d.abs()))
+    }
+
+    #[test]
+    fn the_face_never_jumps() {
+        for m in Moment::ALL {
+            let v = Visit::new(m, 0.0);
+            let frames = (m.secs() * 60.0) as usize;
+            for i in 0..frames {
+                let at = |i: usize| v.pose(i as f64 / 60.0, (1.0, 1.0));
+                let step = biggest_step(&at(i), &at(i + 1));
+                assert!(step <= 0.4, "{m:?} at {i}: {step}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_visit_starts_from_the_face_of_the_last() {
+        let mut v = Visits::default();
+        v.offer(Moment::Worried, Normal, true, 0.0);
+        let before = v.showing().unwrap().pose(1.0, (0.0, 0.0));
+        v.pet(1.0);
+        let after = v.showing().unwrap().pose(1.0, (0.0, 0.0));
+        assert!(biggest_step(&before, &after) < 1e-5 && before.brow == after.brow);
+    }
+
     #[test]
     fn poses_stay_inside_the_notch() {
         for m in Moment::ALL {
             for i in 0..=100 {
                 let p = Visit::new(m, 0.0).pose(m.secs() * i as f64 / 100.0, (1.0, 1.0));
                 assert!(p.bob.abs() <= 4.0 && p.sway.abs() <= 3.0, "{m:?}: {p:?}");
+                assert!(p.tilt.abs() <= 8.0 && p.stretch.abs() <= 0.16, "{m:?}: {p:?}");
                 assert!((0.0..=1.0).contains(&p.open) && (0.0..=1.0).contains(&p.mouth), "{m:?}: {p:?}");
                 assert!(p.look.abs() <= 1.0 && p.look_y.abs() <= 1.0);
                 assert!(p.extra.is_none_or(|(_, t)| (0.0..=1.0).contains(&t)), "{m:?}: {p:?}");

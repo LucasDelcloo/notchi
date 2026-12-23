@@ -7,6 +7,7 @@ use crate::icons::Icon;
 use crate::ui::Ui;
 use notchi_core::geom::{palette, Color, Point, Rect};
 use notchi_core::mascot::{Extra, Pose};
+use windows::Foundation::Numerics::Matrix3x2;
 
 /// Distancia de cada ojo al centro, radio del ojo y de la pupila (dp).
 const EYE_DX: f32 = 12.0;
@@ -63,12 +64,58 @@ fn draw_extra(ui: &mut Ui, c: Point, extra: Extra, t: f32) {
     }
 }
 
+/// Un ojo cerrado: una línea que se curva hasta ◠ (`bend` 1) o ‿ (-1). Los
+/// dos arcos son de un círculo de radio 6 cuyo centro queda fuera del ojo.
+fn draw_lid(ui: &mut Ui, eye: Point, bend: f32, ink: Color) {
+    const HALF: f32 = 5.1;
+    const SAG: f32 = 2.8;
+    let sag = SAG * bend.abs();
+    if sag < 0.15 {
+        ui.c.line(Point::new(eye.x - HALF, eye.y), Point::new(eye.x + HALF, eye.y), ink, ARC_W);
+        return;
+    }
+    let r = (HALF * HALF + sag * sag) / (2.0 * sag);
+    let sweep = 2.0 * (HALF / r).min(1.0).asin() / std::f32::consts::TAU;
+    let (from, side) = if bend > 0.0 {
+        (1.0 - sweep / 2.0, 1.0)
+    } else {
+        (0.5 - sweep / 2.0, -1.0)
+    };
+    // El punto más alto (o más bajo) queda a 1,5 dp del centro del ojo.
+    let center = Point::new(eye.x, eye.y + side * (r - 1.5 * bend.abs()));
+    ui.c.arc(center, r, from, sweep, ink, ARC_W);
+}
+
+/// Dibuja a la mascota ladeada y estirada como diga `pose`. Se estira desde
+/// la barbilla: lo que pesa se queda abajo.
 pub fn draw_mascot(ui: &mut Ui, body: Rect, pose: Pose) {
     if let Some((extra, t)) = pose.extra {
         draw_extra(ui, body.center(), extra, t);
     }
+    if pose.tilt == 0.0 && pose.stretch == 0.0 {
+        return draw_face(ui, body, pose);
+    }
+    let prev = ui.c.save_transform();
+    let base = Point::new(body.center().x + pose.sway, body.center().y + CHEEK_DY + 2.0);
+    let (sin, cos) = pose.tilt.to_radians().sin_cos();
+    let (sx, sy) = (1.0 - 0.7 * pose.stretch, 1.0 + pose.stretch);
+    let turn = Matrix3x2 {
+        M11: sx * cos,
+        M12: sx * sin,
+        M21: -sy * sin,
+        M22: sy * cos,
+        M31: base.x - base.x * sx * cos + base.y * sy * sin,
+        M32: base.y - base.x * sx * sin - base.y * sy * cos,
+    };
+    ui.c.restore_transform(turn * prev);
+    draw_face(ui, body, pose);
+    ui.c.restore_transform(prev);
+}
+
+fn draw_face(ui: &mut Ui, body: Rect, pose: Pose) {
     let c = Point::new(body.center().x + pose.sway, body.center().y + pose.bob);
     let cy = c.y - 1.0;
+    let (open, bend) = pose.lids();
     let white = Color::white(0.96);
     for side in [-1.0f32, 1.0] {
         let ex = c.x + side * EYE_DX;
@@ -78,29 +125,18 @@ pub fn draw_mascot(ui: &mut Ui, body: Rect, pose: Pose) {
             let ink = white.with_alpha(0.96 * pose.brow);
             ui.c.line(Point::new(ex - side * 3.5, y - 1.5), Point::new(ex + side * 3.5, y + 0.8), ink, 1.4);
         }
-        if let Some(turns) = pose.spin {
-            ui.c.arc(Point::new(ex, cy), 4.8, turns.fract(), 0.7, white, 1.4);
-            ui.c.arc(Point::new(ex, cy), 2.2, (turns + 0.45).fract(), 0.6, white, 1.3);
-        } else if pose.smile > 0.5 {
-            // ◠: la parte de arriba de un círculo cuyo centro queda debajo.
-            ui.c.arc(Point::new(ex, cy + 4.5), 6.0, 0.84, 0.32, white, ARC_W);
-        } else if pose.asleep > 0.5 {
-            // ‿: la parte de abajo de un círculo cuyo centro queda encima.
-            ui.c.arc(
-                Point::new(ex, cy - 4.5),
-                6.0,
-                0.34,
-                0.32,
-                white.with_alpha(0.96 * pose.asleep),
-                ARC_W,
-            );
-        } else if pose.open < 0.15 {
-            ui.c.line(Point::new(ex - EYE_R, cy), Point::new(ex + EYE_R, cy), white, ARC_W);
+        if let Some(turns) = pose.spin.filter(|_| open < 0.15) {
+            // Los ojos se cierran y se abren ya en espiral.
+            let k = 1.0 - open / 0.15;
+            ui.c.arc(Point::new(ex, cy), 4.8 * k, turns.fract(), 0.7, white, 1.4);
+            ui.c.arc(Point::new(ex, cy), 2.2 * k, (turns + 0.45).fract(), 0.6, white, 1.3);
+        } else if open < 0.15 {
+            draw_lid(ui, Point::new(ex, cy), bend, white);
         } else {
             let r = EYE_R * (1.0 + 0.2 * pose.wide);
-            let h = (2.0 * r * pose.open).max(1.6);
+            let h = (2.0 * r * open).max(1.6);
             ui.c.fill_rrect(Rect::new(ex - r, cy - h / 2.0, 2.0 * r, h), r.min(h / 2.0), white);
-            if pose.open > 0.6 {
+            if open > 0.6 {
                 let px = ex + PUPIL_DX + pose.look * LOOK_DX;
                 let py = cy + 0.5 + pose.look_y * LOOK_DY;
                 ui.c.fill_circle(Point::new(px, py), PUPIL_R, Color::black(1.0));
