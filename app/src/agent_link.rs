@@ -5,6 +5,7 @@
 
 use std::io::Read;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use notchi_core::agent::{NoticeKind, Signal};
 use notchi_core::agent_hooks::{linked_exe, rewrite};
@@ -29,7 +30,7 @@ const HOOK_MAX: u64 = 32 * 1024 * 1024;
 pub fn run(args: &[String]) -> Option<i32> {
     let who = notchi_core::addon::launch_value(args, "--agent");
     if who.is_none() && !args.iter().any(|a| a == "--agent") {
-        return None;
+        return (args.is_empty() && lost_hook()).then_some(0);
     }
     let who = who.unwrap_or("agent");
     let signal = match notchi_core::addon::launch_value(args, "--event") {
@@ -44,6 +45,21 @@ pub fn run(args: &[String]) -> Option<i32> {
         send(&s);
     }
     Some(0)
+}
+
+/// Si esto es un hook que perdió sus argumentos: Cursor lanza los de Claude
+/// Code sin ellos, y Notchi creería que lo abre el usuario. Se nota en que
+/// llega un objeto JSON por la entrada, que al abrirlo de verdad no hay.
+fn lost_hook() -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut start = [0u8; 16];
+        let n = std::io::stdin().lock().read(&mut start).unwrap_or(0);
+        let text = start[..n].strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&start[..n]);
+        let _ = tx.send(text.trim_ascii_start().starts_with(b"{"));
+    });
+    // Una entrada abierta en la que nadie escribe no retrasa el arranque.
+    rx.recv_timeout(Duration::from_millis(500)).unwrap_or(false)
 }
 
 fn send(s: &Signal) {

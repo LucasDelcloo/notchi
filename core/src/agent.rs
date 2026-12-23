@@ -56,6 +56,9 @@ struct Hook {
     notification_type: String,
     #[serde(default)]
     background_tasks: Vec<Task>,
+    /// Solo lo manda Cursor, que también lanza los hooks de Claude Code.
+    #[serde(default)]
+    cursor_version: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -69,6 +72,10 @@ impl Signal {
     /// usan la misma forma). `None` si no hay nada que contar.
     pub fn from_hook(who: &str, json: &[u8]) -> Option<Signal> {
         let h: Hook = serde_json::from_slice(json).ok()?;
+        if who == "claude" && h.cursor_version.is_some() {
+            // Lo que hace Cursor no lo hizo Claude Code.
+            return None;
+        }
         let act = match h.hook_event_name.as_str() {
             "UserPromptSubmit" | "PostToolUse" => Act::Think,
             "PreToolUse" => tool_act(&h.tool_name),
@@ -319,6 +326,14 @@ mod tests {
         assert_eq!((s.who.as_str(), s.act, s.folder.as_str()), ("Claude", Act::Think, "my-app"));
         assert!(!s.encode().contains("secret") && !s.encode().contains("work"));
         assert_eq!(Signal::decode(s.encode().as_bytes()), Some(s));
+    }
+
+    #[test]
+    fn what_cursor_does_is_not_claude_codes() {
+        let step = r#"{"hook_event_name":"stop","cursor_version":"3.3.16","conversation_id":"a"}"#;
+        assert_eq!(hook(step), None);
+        assert_eq!(hook(r#"{"hook_event_name":"Stop","cursor_version":"3.3.16"}"#), None);
+        assert_eq!(hook(r#"{"hook_event_name":"Stop"}"#), Some(Act::Done));
     }
 
     #[test]
