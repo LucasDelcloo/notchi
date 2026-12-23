@@ -53,7 +53,7 @@ pub fn is_enabled() -> bool {
 
 /// Adónde debe apuntar el valor: como complemento de Rusty Files, al
 /// lanzador estable (que se deja al día aquí; D141); si no, a este exe.
-fn wanted_target() -> std::path::PathBuf {
+pub fn wanted_target() -> std::path::PathBuf {
     let exe = std::env::current_exe().unwrap_or_default();
     let layout = crate::addon::layout();
     if layout.is_addon() {

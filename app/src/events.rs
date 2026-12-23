@@ -130,6 +130,11 @@ pub enum AppEvent {
         short: String,
         layout: String,
     },
+    /// Si Claude Code está conectado, y qué impidió cambiarlo.
+    AgentLink {
+        on: bool,
+        problem: Option<notchi_core::agent::NoticeKind>,
+    },
     /// Una ventana a pantalla completa cubre el monitor del notch (o dejó de).
     Fullscreen(bool),
     /// Otra ventana pasó a primer plano en un monitor sin pantalla completa.

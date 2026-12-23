@@ -11,6 +11,7 @@
 mod plog;
 mod activities;
 mod addon;
+mod agent_link;
 mod app;
 mod autostart;
 mod clock;
@@ -49,6 +50,11 @@ fn main() {
 }
 
 fn entry() -> i32 {
+    // Un ayudante de IA cuenta un paso, a veces varios por segundo: entra y
+    // sale, sin nada de lo de abajo.
+    if let Some(code) = agent_link::run(&std::env::args().skip(1).collect::<Vec<_>>()) {
+        return code;
+    }
     // Antes del log: las carpetas de StaBar pasan a ser las de Notchi (D115).
     let moved = paths::migrate_from_stabar();
     plog::init(paths::log_path());

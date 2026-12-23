@@ -110,6 +110,8 @@ const HUD_S: f64 = 1.5;
 const PEEK_S: f64 = 20.0;
 /// Lo que dura un aviso del sistema (spec de avisos y HUDs, 5.1; D91).
 const SYSTEM_PEEK_S: f64 = 2.5;
+/// Y el de un ayudante de IA: dos líneas que quizá haya que buscar con la vista.
+const AGENT_PEEK_S: f64 = 6.0;
 /// Lo que queda como mínimo al quitar el puntero de encima del aviso.
 const PEEK_LEAVE_S: f64 = 3.0;
 
@@ -705,6 +707,7 @@ impl App {
             self.sink.clone(),
             notchi_core::addon::autostart_at_start(self.first_run, addon, self.st.settings.autostart),
         );
+        crate::agent_link::report(self.sink.clone(), None);
         self.schedule_minute_timer();
         // "Empezar al iniciar Notchi" (D126): Notchi arranca con Windows, y
         // entonces se entiende que el usuario se acaba de sentar.
@@ -1325,6 +1328,12 @@ impl App {
                 self.request_frame();
                 Some(LRESULT(1))
             }
+            WM_COPYDATA if crate::agent_link::is_ours(lp) => {
+                if let Some(s) = crate::agent_link::received(lp) {
+                    self.on_agent(&s);
+                }
+                Some(LRESULT(1))
+            }
             WM_COPYDATA if self.simulate => {
                 // SAFETY: WM_COPYDATA trae un COPYDATASTRUCT válido mientras
                 // dura el mensaje; el texto se copia antes de volver.
@@ -1628,6 +1637,20 @@ impl App {
                 {
                     pinfo!("autostart: asking (add-on of Rusty Files)");
                     self.offer_system(PeekKind::AskAutostart);
+                }
+                self.refresh_settings_window();
+            }
+            AppEvent::AgentLink { on, problem } => {
+                if self.st.settings.claude_link != on {
+                    self.st.settings.claude_link = on;
+                    self.save_settings();
+                }
+                if let Some(kind) = problem {
+                    self.offer_system(PeekKind::Agent(notchi_core::agent::Notice {
+                        who: "Claude Code".into(),
+                        folder: String::new(),
+                        kind,
+                    }));
                 }
                 self.refresh_settings_window();
             }
@@ -2650,7 +2673,11 @@ impl App {
                 self.last_water_reminder = Some(now);
                 self.show_peek(PeekKind::Water, sound);
             }
-            None => {}
+            None => {
+                if let Some(n) = self.st.agents.take_late(clock::mono()) {
+                    self.show_agent(n);
+                }
+            }
         }
     }
 
@@ -3238,6 +3265,9 @@ impl App {
         if old.autostart != new.autostart {
             self.st.cmd(Command::SetAutostart(new.autostart));
         }
+        if old.claude_link != new.claude_link {
+            self.st.cmd(Command::SetAgentLink(new.claude_link));
+        }
         self.check_rest();
         self.st.cmd(Command::SaveSettings);
         self.request_frame();
@@ -3405,6 +3435,25 @@ impl App {
                 });
             }
         }
+    }
+
+    /// Un paso de un ayudante de IA. En el log, sin nombres de carpetas.
+    fn on_agent(&mut self, s: &notchi_core::agent::Signal) {
+        let now = clock::mono();
+        if let Some(n) = self.st.agents.on(s, now, &self.st.settings.agents) {
+            pinfo!("agents: {:?}", n.kind);
+            if self.alert_must_wait() {
+                self.st.agents.later(n, s.session, now);
+            } else {
+                self.show_agent(n);
+            }
+        }
+    }
+
+    fn show_agent(&mut self, n: notchi_core::agent::Notice) {
+        self.dismiss_peek();
+        let sound = self.st.settings.agents.sound;
+        self.show_peek(PeekKind::Agent(n), sound);
     }
 
     fn offer_system(&mut self, kind: PeekKind) {
@@ -3605,6 +3654,7 @@ impl App {
                     }
                     autostart::report(self.sink.clone(), Some(on));
                 }
+                Command::SetAgentLink(on) => crate::agent_link::report(self.sink.clone(), Some(on)),
                 Command::AnswerAutostart(on) => {
                     pinfo!("autostart: answered {}", if on { "yes" } else { "no" });
                     self.st.settings.autostart = on;
@@ -4063,7 +4113,9 @@ fn pomodoro_on_phase_end(fullscreen: bool) -> PomodoroAction {
 
 /// Cuánto dura un aviso: 20 s un recordatorio (D52), 2,5 s uno del sistema.
 fn peek_secs(kind: &PeekKind) -> f64 {
-    if is_reminder(kind) {
+    if matches!(kind, PeekKind::Agent(_)) {
+        AGENT_PEEK_S
+    } else if is_reminder(kind) {
         PEEK_S
     } else {
         SYSTEM_PEEK_S
@@ -4076,6 +4128,7 @@ fn system_log_name(kind: &PeekKind) -> &'static str {
     match kind {
         PeekKind::Charger { charging: true, .. } => "charger on",
         PeekKind::Charger { charging: false, .. } => "charger off",
+        PeekKind::Agent(_) => "agent",
         PeekKind::Headphones { .. } => "headphones",
         PeekKind::LowBattery { .. } => "low battery",
         PeekKind::Network { online: false, .. } => "network lost",
@@ -4244,6 +4297,7 @@ fn system_peek_allowed(k: &PeekKind, s: &Settings) -> bool {
     match k {
         PeekKind::Charger { .. } => s.notices.charger,
         PeekKind::Headphones { .. } => s.notices.headphones,
+        PeekKind::Agent(n) => n.kind.allowed(&s.agents),
         PeekKind::LowBattery { .. } => s.devices.enabled && s.devices.low_alert,
         PeekKind::Network { .. } => s.notices.network,
         PeekKind::Water => s.pages.water && s.water.reminders,

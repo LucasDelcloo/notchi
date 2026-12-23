@@ -260,6 +260,37 @@ impl Default for PageToggles {
 /// El umbral del aviso de batería baja, en %.
 pub const LOW_THRESHOLD_RANGE: (u8, u8) = (5, 50);
 
+/// Lo más que puede tardar un ayudante sin que se diga que acabó (s).
+pub const DONE_AFTER_MAX: u32 = 600;
+
+/// Lo que se dice de un ayudante de IA.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentSettings {
+    /// Que acabó, o que se paró por un error.
+    #[serde(deserialize_with = "or_bool::<_, true>")]
+    pub done: bool,
+    /// Solo si tardó al menos tantos segundos.
+    #[serde(deserialize_with = "or_u32::<_, 30>")]
+    pub done_after_s: u32,
+    /// Que espera una respuesta.
+    #[serde(deserialize_with = "or_bool::<_, true>")]
+    pub waits: bool,
+    #[serde(deserialize_with = "or_bool::<_, false>")]
+    pub sound: bool,
+}
+
+impl Default for AgentSettings {
+    fn default() -> Self {
+        Self {
+            done: true,
+            done_after_s: 30,
+            waits: true,
+            sound: false,
+        }
+    }
+}
+
 /// La batería de los dispositivos (spec de dispositivos, 6.3 y 7.1).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -509,6 +540,11 @@ pub struct Settings {
     /// El ecualizador del notch cerrado.
     #[serde(deserialize_with = "or_bool::<_, true>")]
     pub equalizer: bool,
+    /// Claude Code conectado: manda lo que diga su archivo de ajustes.
+    #[serde(deserialize_with = "or_bool::<_, false>")]
+    pub claude_link: bool,
+    #[serde(deserialize_with = "lenient")]
+    pub agents: AgentSettings,
     /// La miniatura del vídeo que suena en el notch cerrado (D161).
     #[serde(deserialize_with = "or_bool::<_, true>")]
     pub video_thumb: bool,
@@ -566,6 +602,8 @@ impl Default for Settings {
             mascot_after_s: 90,
             lyrics_online: true,
             equalizer: true,
+            claude_link: false,
+            agents: AgentSettings::default(),
             video_thumb: true,
             clock_date: false,
             time_format: TimeFormat::System,
@@ -736,6 +774,7 @@ impl Settings {
             w.from_hour = d.from_hour;
             w.to_hour = d.to_hour;
         }
+        self.agents.done_after_s = self.agents.done_after_s.min(DONE_AFTER_MAX);
         self.todo.snooze_min = self.todo.snooze_min.clamp(1, 60);
         self.mascot_after_s = *MASCOT_AFTER_OPTIONS
             .iter()

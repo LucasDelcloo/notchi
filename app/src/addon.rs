@@ -228,6 +228,9 @@ pub fn uninstall() -> i32 {
     if crate::autostart::forget_inside(&root) {
         crate::pinfo!("uninstall: autostart value removed");
     }
+    if crate::agent_link::forget_inside(&root) {
+        crate::pinfo!("uninstall: Claude Code disconnected");
+    }
     if signal_running(Remote::Uninstall).is_some() {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
         // SAFETY: solo busca una ventana por su clase.
@@ -252,6 +255,10 @@ pub fn wait_for_mutex(handle: HANDLE, ms: u32) -> bool {
 /// hilo `autostart` (lee y escribe unos 2 MB). Devuelve la ruta del
 /// lanzador si existe al terminar.
 pub fn refresh_launcher() -> Option<PathBuf> {
+    // El arranque con Windows y Claude Code lo piden a la vez, cada uno en su
+    // hilo.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock();
     let Layout::Addon { root, .. } = layout() else { return None };
     let exe = std::env::current_exe().ok()?;
     let launcher = root.join(LAUNCHER_NAME);

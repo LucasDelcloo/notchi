@@ -43,6 +43,8 @@ pub enum PeekKind {
     /// "¿Iniciar Notchi con Windows?", una vez, como complemento de Rusty
     /// Files (D148): No y Sí.
     AskAutostart,
+    /// Un ayudante de IA acabó, falló o espera una respuesta.
+    Agent(notchi_core::agent::Notice),
     /// El cargador entró (`charging`) o salió, con el porcentaje si se sabe.
     Charger { charging: bool, percent: Option<u8> },
     /// Unos auriculares Bluetooth se conectaron.
@@ -279,6 +281,8 @@ pub struct AppState {
     /// Un arrastre de archivos está sobre el notch: lo que pasaría al
     /// soltarlo (la página Shelf enseña la zona de soltar, D83).
     pub drop_zone: Option<notchi_core::shelf::DropVerdict>,
+    /// Los ayudantes de IA que trabajan ahora.
+    pub agents: notchi_core::agent::Agents,
     /// La mascota, mientras el notch está en reposo (D101).
     pub mascot: Option<notchi_core::mascot::Mascot>,
     /// La batería de los dispositivos, unidas sus fuentes.
@@ -332,6 +336,7 @@ impl AppState {
             mascot: None,
             devices: Default::default(),
             low_battery: Default::default(),
+            agents: Default::default(),
             devices_round_s: None,
             shelf_thumbs: std::collections::HashMap::new(),
             clips: Default::default(),
