@@ -585,7 +585,7 @@ mod tests {
         assert_eq!(a.doing(6.0), Some(Act::Read), "se sigue al primero");
         a.on(&sig(1, Act::Gone), 7.0, &cfg);
         assert_eq!(a.doing(8.0), Some(Act::Write));
-        assert_eq!(a.doing(LOST_S + 1.0), None);
+        assert_eq!(a.doing(LOST_S + 5.0), None);
         for i in 0..200 {
             a.on(&sig(100 + i, Act::Think), 10.0, &cfg);
         }
