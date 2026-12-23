@@ -3224,7 +3224,7 @@ impl App {
         }
         if !new.mascot {
             self.st.visits.clear();
-        } else if old.mascot_mood != new.mascot_mood {
+        } else if (old.mascot_mood, old.mascot_kind) != (new.mascot_mood, new.mascot_kind) {
             // Viene a saludar: se ve lo que se acaba de elegir.
             self.offer_visit(Moment::Petted);
         }
@@ -3958,6 +3958,7 @@ fn geom_for_mode(m: &Mode, st: &AppState, lifted: bool) -> Geom {
 
 /// El contenido de un modo, abierto (una página) o cerrado.
 fn draw_mode(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect) {
+    crate::mascot::choose(st.settings.mascot_kind);
     match m {
         Mode::Open(page) => pages::draw_open(ui, st, body, *page),
         Mode::Lyrics => pages::draw_lyrics_mode(ui, st, body),

@@ -966,7 +966,38 @@ fn mascot(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
         ),
     );
     if s.mascot {
+        mascot_kinds(ui, ctl, p, s);
         mascot_visits(ui, ctl, p, s);
+    }
+}
+
+/// Qué mascota es: cada una en su notch, y la elegida sonríe.
+fn mascot_kinds(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
+    use notchi_core::mascot::Pose;
+    use notchi_core::settings::MascotKind;
+    const KINDS: [(MascotKind, Text); 4] = [
+        (MascotKind::Bolitas, Text::new("Bolitas", "Bolitas")),
+        (MascotKind::Michi, Text::new("Michi", "Michi")),
+        (MascotKind::Pixel, Text::new("Pixel", "Pixel")),
+        (MascotKind::Buh, Text::new("Buh", "Boo")),
+    ];
+    let c = ctl.c();
+    let area = p.free_card(ui, ctl, 92.0);
+    let (gap, n) = (14.0, KINDS.len() as f32);
+    let w = ((area.w - 36.0 - gap * (n - 1.0)) / n).min(130.0);
+    let x0 = area.center().x - (w * n + gap * (n - 1.0)) / 2.0;
+    for (i, (kind, name)) in KINDS.iter().enumerate() {
+        let r = Rect::new(x0 + i as f32 * (w + gap), area.y + 18.0, w, 34.0);
+        let chosen = s.mascot_kind == *kind;
+        if choice_tile(ui, ctl, wid_n("set.mascot.kind", i as u64), r, chosen) {
+            s.mascot_kind = *kind;
+        }
+        let pose = if chosen { Pose::happy() } else { Pose::awake() };
+        ui.c.unthemed(|c| c.fill_rrect(r, 10.0, Color::black(1.0)));
+        crate::mascot::draw_kind(ui, r, pose, *kind);
+        let weight = if chosen { Weight::Semibold } else { Weight::Regular };
+        let st = TextStyle::new(12.0).weight(weight).color(c.text).center();
+        ui.c.text(name, Rect::new(r.x, r.bottom() + 8.0, r.w, 18.0), &st);
     }
 }
 

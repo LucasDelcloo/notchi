@@ -70,6 +70,19 @@ pub enum MonitorChoice {
 /// El idioma de la interfaz (D147); vive en `i18n`.
 pub use crate::i18n::Lang as Language;
 
+/// Cuál es la mascota. Todas hacen lo mismo, cada una con su cara.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MascotKind {
+    #[default]
+    Bolitas,
+    /// Una gata.
+    Michi,
+    /// Un robot.
+    Pixel,
+    /// Un fantasma.
+    Buh,
+}
+
 /// Cuánto se deja ver la mascota mientras se usa el PC.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MascotMood {
@@ -562,6 +575,8 @@ pub struct Settings {
     #[serde(deserialize_with = "or_u32::<_, 90>")]
     pub mascot_after_s: u32,
     #[serde(deserialize_with = "lenient")]
+    pub mascot_kind: MascotKind,
+    #[serde(deserialize_with = "lenient")]
     pub mascot_mood: MascotMood,
     /// Pedir letras a LRCLIB (la única conexión de la app).
     #[serde(deserialize_with = "or_bool::<_, true>")]
@@ -629,6 +644,7 @@ impl Default for Settings {
             lift_on_hover: true,
             right_click: RightClick::Minimal,
             mascot_after_s: 90,
+            mascot_kind: MascotKind::Bolitas,
             mascot_mood: MascotMood::Quiet,
             lyrics_online: true,
             equalizer: true,
