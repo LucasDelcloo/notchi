@@ -396,7 +396,7 @@ fn draw_buh(ui: &mut Ui, c: Point, pose: Pose) {
         sheet.push(Seg::QuadTo(from - 4.0, bottom - 5.5, from - 8.0, bottom));
     }
     sheet.push(Seg::Close);
-    let white = Color::white(0.96 - 0.12 * pose.asleep);
+    let white = Color::white(0.96);
     ui.c.path(&sheet, Some(white), Some((white, 1.0)));
     let dark = Color::black(1.0);
     let face = Point::new(c.x + pose.look * 2.6, cy - 2.4 + pose.look_y * 1.8);
