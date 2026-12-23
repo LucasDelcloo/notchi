@@ -60,6 +60,9 @@ pub struct Island {
     /// Si está puesto, el contenido aparece cuando `now` pasa este instante.
     fade_in_at: Option<f64>,
     target: Geom,
+    /// Sin movimiento: el contorno salta a su sitio y solo se funde el
+    /// contenido (Windows tiene apagados sus efectos de animación).
+    calm: bool,
 }
 
 impl Island {
@@ -71,7 +74,19 @@ impl Island {
             content: Spring::new(1.0, CONTENT.0, CONTENT.1),
             fade_in_at: None,
             target: g,
+            calm: false,
         }
+    }
+
+    pub fn calm(&self) -> bool {
+        self.calm
+    }
+
+    /// Con `calm`, el contorno deja de moverse, también lo que ya estuviera
+    /// en marcha.
+    pub fn set_calm(&mut self, calm: bool) {
+        self.calm = calm;
+        self.aim();
     }
 
     pub fn target(&self) -> Geom {
@@ -108,6 +123,12 @@ impl Island {
     /// Apunta cada muelle al objetivo.
     fn aim(&mut self) {
         let g = self.target;
+        if self.calm {
+            self.w.snap(g.w);
+            self.h.snap(g.h);
+            self.r.snap(g.r);
+            return;
+        }
         self.w.set_target(g.w);
         self.h.set_target(g.h);
         self.r.set_target(g.r);
@@ -147,6 +168,9 @@ impl Island {
 
     /// El contorno cede un poco y rebota, al soltar algo en el Shelf (D83).
     pub fn gulp(&mut self) {
+        if self.calm {
+            return;
+        }
         self.w.kick(GULP_KICK.0);
         self.h.kick(GULP_KICK.1);
     }
@@ -227,6 +251,30 @@ mod tests {
         let t = run(&mut i, 60.0, 1.5, |_| {});
         assert!(i.settled(), "sin asentarse en {t} s");
         assert_eq!(i.current(), PAGE);
+    }
+
+    #[test]
+    fn calm_goes_straight_there_and_only_fades() {
+        let mut i = Island::new(CLOSED);
+        i.set_calm(true);
+        i.set_target(PAGE, 0.0, true);
+        assert_eq!(i.current(), PAGE, "el contorno, en el acto");
+        assert_eq!(i.content_alpha(), 0.0, "el contenido aún se funde");
+        let t = run(&mut i, 60.0, 1.0, |i| assert_eq!(i.current(), PAGE));
+        assert!(i.settled() && i.content_alpha() == 1.0, "sin acabar en {t} s");
+        i.gulp();
+        assert!(i.settled(), "no traga");
+    }
+
+    #[test]
+    fn calm_stops_what_was_moving() {
+        let mut i = Island::new(CLOSED);
+        i.set_target(PAGE, 0.0, false);
+        i.step(1.0 / 60.0, 0.0);
+        assert_ne!(i.current(), PAGE);
+        i.set_calm(true);
+        assert_eq!(i.current(), PAGE);
+        assert!(i.settled());
     }
 
     #[test]

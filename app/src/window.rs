@@ -27,6 +27,26 @@ pub const VISUAL_CLASS: PCWSTR = w!("Notchi.Visual");
 /// La ventana de ajustes (D106).
 pub const SETTINGS_CLASS: PCWSTR = w!("Notchi.Settings");
 
+/// Si Windows tiene encendidos los efectos de animación (Configuración >
+/// Accesibilidad > Efectos visuales). Si no se puede saber, sí. Con
+/// `STABAR_SIMULATE=1`, `STABAR_ANIMATIONS=off` los da por apagados (pruebas).
+pub fn animations_on(simulate: bool) -> bool {
+    if simulate && std::env::var("STABAR_ANIMATIONS").is_ok_and(|v| v == "off") {
+        return false;
+    }
+    let mut on = BOOL(1);
+    // SAFETY: con SPI_GETCLIENTAREAANIMATION, pvParam apunta a un BOOL.
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some(&mut on as *mut BOOL as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    ok.is_err() || on.as_bool()
+}
+
 pub type WndProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> windows::Win32::Foundation::LRESULT;
 
 /// La ventana visual no recibe entrada y casi no tiene nada que atender.
