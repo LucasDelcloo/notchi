@@ -16,6 +16,11 @@ const WHO_MAX: usize = 20;
 const FOLDER_MAX: usize = 40;
 /// Como mucho, tantas sesiones a la vez.
 const SESSIONS: usize = 32;
+/// Y tantos avisos esperando: más ya no se leerían.
+const LATE_MAX: usize = 4;
+/// Con varios a la vez se sigue a uno mientras no pare tanto; si no, la
+/// mascota saltaría de lo de uno a lo de otro.
+const LEAD_S: f64 = 12.0;
 
 /// Lo que hace un ayudante.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -280,7 +285,9 @@ struct Work {
 #[derive(Default)]
 pub struct Agents {
     works: Vec<Work>,
-    late: Option<(Notice, u64, f64)>,
+    late: Vec<(Notice, u64, f64)>,
+    /// A quién se sigue.
+    lead: Option<u64>,
 }
 
 impl Agents {
@@ -289,8 +296,10 @@ impl Agents {
         self.works.retain(|w| now - w.last < LOST_S);
         let at = self.works.iter().position(|w| w.session == s.session && w.who == s.who);
         // Siguió, o contestó el usuario: lo que esperaba ya no es verdad.
-        if self.late.as_ref().is_some_and(|(_, session, _)| *session == s.session) {
-            self.late = None;
+        self.late.retain(|(_, session, _)| *session != s.session);
+        let leads = |w: &Work| Some(w.session) == self.lead && now - w.last < LEAD_S;
+        if !self.works.iter().any(leads) {
+            self.lead = Some(s.session);
         }
         let kind = match s.act {
             Act::Done | Act::Fail | Act::Gone => {
@@ -336,20 +345,31 @@ impl Agents {
         })
     }
 
-    /// Ahora no se podía enseñar: se guarda, solo el último.
+    /// Ahora no se podía enseñar: se guarda, uno por sesión.
     pub fn later(&mut self, n: Notice, session: u64, now: f64) {
-        self.late = Some((n, session, now));
+        self.late.retain(|(_, s, _)| *s != session);
+        if self.late.len() == LATE_MAX {
+            self.late.remove(0);
+        }
+        self.late.push((n, session, now));
     }
 
-    /// El aviso que esperaba, si sigue siendo noticia.
+    /// El aviso que más esperó, si sigue siendo noticia; antes, el de quien
+    /// necesita al usuario.
     pub fn take_late(&mut self, now: f64) -> Option<Notice> {
-        self.late.take().filter(|(_, _, at)| now - at < LATE_S).map(|(n, _, _)| n)
+        self.late.retain(|(_, _, at)| now - at < LATE_S);
+        let first = self.late.iter().position(|(n, _, _)| n.kind == NoticeKind::Wait).unwrap_or(0);
+        (first < self.late.len()).then(|| self.late.remove(first).0)
     }
 
-    /// Lo que hace el que se movió el último.
+    /// Lo que hace el que espera al usuario; si ninguno, el que se sigue, y
+    /// si ya acabó, el que se movió el último.
     pub fn doing(&self, now: f64) -> Option<Act> {
-        let live = self.works.iter().filter(|w| now - w.last < LOST_S);
-        live.max_by(|a, b| a.last.total_cmp(&b.last)).map(|w| w.act)
+        let live = || self.works.iter().filter(|w| now - w.last < LOST_S);
+        let waits = live().find(|w| w.act == Act::Wait);
+        let lead = || live().find(|w| Some(w.session) == self.lead);
+        let last = || live().max_by(|a, b| a.last.total_cmp(&b.last));
+        waits.or_else(lead).or_else(last).map(|w| w.act)
     }
 }
 
@@ -562,14 +582,48 @@ mod tests {
         let mut a = Agents::default();
         a.on(&sig(1, Act::Read), 0.0, &cfg);
         a.on(&sig(2, Act::Write), 5.0, &cfg);
-        assert_eq!(a.doing(6.0), Some(Act::Write));
-        a.on(&sig(2, Act::Gone), 7.0, &cfg);
-        assert_eq!(a.doing(8.0), Some(Act::Read));
+        assert_eq!(a.doing(6.0), Some(Act::Read), "se sigue al primero");
+        a.on(&sig(1, Act::Gone), 7.0, &cfg);
+        assert_eq!(a.doing(8.0), Some(Act::Write));
         assert_eq!(a.doing(LOST_S + 1.0), None);
         for i in 0..200 {
             a.on(&sig(100 + i, Act::Think), 10.0, &cfg);
         }
         assert!(a.works.len() <= SESSIONS);
+    }
+
+    #[test]
+    fn follows_another_when_the_first_goes_quiet() {
+        let cfg = AgentSettings::default();
+        let mut a = Agents::default();
+        a.on(&sig(1, Act::Read), 0.0, &cfg);
+        a.on(&sig(2, Act::Run), LEAD_S - 1.0, &cfg);
+        assert_eq!(a.doing(LEAD_S), Some(Act::Read));
+        a.on(&sig(2, Act::Run), LEAD_S, &cfg);
+        assert_eq!(a.doing(LEAD_S), Some(Act::Run));
+        a.on(&sig(1, Act::Write), LEAD_S + 1.0, &cfg);
+        assert_eq!(a.doing(LEAD_S + 1.0), Some(Act::Run), "y se queda con ese");
+    }
+
+    #[test]
+    fn who_needs_you_goes_first() {
+        let cfg = AgentSettings {
+            done_after_s: 0,
+            ..AgentSettings::default()
+        };
+        let mut a = Agents::default();
+        a.on(&sig(1, Act::Think), 0.0, &cfg);
+        a.on(&sig(2, Act::Think), 0.0, &cfg);
+        let wait = a.on(&sig(2, Act::Wait), 1.0, &cfg).unwrap();
+        a.on(&sig(1, Act::Run), 2.0, &cfg);
+        assert_eq!(a.doing(2.0), Some(Act::Wait), "el otro sigue, pero este espera");
+        // Los avisos de los dos esperan su turno: no se pierde ninguno.
+        let done = a.on(&sig(1, Act::Done), 3.0, &cfg).unwrap();
+        a.later(done.clone(), 1, 3.0);
+        a.later(wait.clone(), 2, 4.0);
+        assert_eq!(a.take_late(5.0), Some(wait));
+        assert_eq!(a.take_late(5.0), Some(done));
+        assert_eq!(a.take_late(5.0), None);
     }
 
     #[test]
