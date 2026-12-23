@@ -561,7 +561,7 @@ impl SettingsWindow {
         let mut out = None;
         let mut anim = false;
         let mut again = false;
-        if self.gfx.set_surface(pw, ph).is_ok() {
+        if has_room(pw, ph) && self.gfx.set_surface(pw, ph).is_ok() {
             let s = self.scale();
             let size = (pw as f32 / s, ph as f32 / s);
             let full = RECT {
@@ -665,6 +665,14 @@ fn move_needs_paint(before: Option<crate::ui::WidgetId>, after: Option<crate::ui
     down || before != after
 }
 
+/// Si hay dónde dibujar. Minimizada, la ventana mide 0 × 0 y aún recibe
+/// `WM_PAINT`: los controles no caben en un ancho negativo (la lista
+/// desplegable acababa en un `clamp` con el mínimo mayor que el máximo, y
+/// el panic cerraba Notchi). Al restaurarla, `WM_SIZE` la repinta.
+fn has_room(w: i32, h: i32) -> bool {
+    w > 0 && h > 0
+}
+
 fn cancel_press(input: &mut Input) {
     input.down = false;
     input.pressed_id = None;
@@ -723,6 +731,13 @@ mod tests {
         assert!(move_needs_paint(None, Some(a), false));
         assert!(move_needs_paint(Some(a), None, false));
         assert!(move_needs_paint(Some(a), Some(a), true), "arrastrando (el deslizador)");
+    }
+
+    #[test]
+    fn a_minimized_window_is_not_drawn() {
+        assert!(!has_room(0, 0), "minimizada");
+        assert!(!has_room(0, 480) && !has_room(700, 0));
+        assert!(has_room(MIN.0 as i32, MIN.1 as i32));
     }
 
     #[test]
