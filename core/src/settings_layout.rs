@@ -13,7 +13,7 @@ pub const ROW_H2: f32 = 66.0;
 pub const CARD_R: f32 = 8.0;
 pub const PAD: f32 = 28.0;
 /// Primera fila de la lista de secciones, alto y hueco de cada una.
-pub const SIDEBAR_TOP: f32 = 60.0;
+pub const SIDEBAR_TOP: f32 = 96.0;
 pub const SIDEBAR_ITEM_H: f32 = 36.0;
 pub const SIDEBAR_GAP: f32 = 2.0;
 /// Hueco entre las tarjetas de un mismo grupo y entre grupos, alto de una

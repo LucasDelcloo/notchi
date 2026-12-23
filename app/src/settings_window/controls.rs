@@ -227,6 +227,7 @@ pub fn card_box(ui: &mut Ui, r: Rect, c: &SettingsColors) {
 /// derecha, de `ctl_w` de ancho, donde va su control; el texto ocupa el
 /// resto.
 pub fn row(ui: &mut Ui, r: Rect, icon: Option<(Icon, Color)>, title: &str, subtitle: Option<&str>, ctl_w: f32, c: &SettingsColors) -> Rect {
+    super::search::note(title, subtitle, r);
     let mut x = r.x + 18.0;
     if let Some((ico, _)) = icon {
         ui.c.icon(ico, Rect::new(x, r.center().y - 9.0, 18.0, 18.0), c.text);

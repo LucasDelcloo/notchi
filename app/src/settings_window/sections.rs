@@ -77,6 +77,11 @@ impl Panel {
     /// Files.
     fn header(&mut self, ui: &mut Ui, ctl: &Ctl, text: &str) {
         let st = TextStyle::new(14.0).weight(Weight::Semibold).color(ctl.c().text);
+        super::search::note(
+            text,
+            None,
+            Rect::new(self.x + PAD - 6.0, self.y - 4.0, self.w - 2.0 * PAD + 12.0, 28.0),
+        );
         ui.c.text(text, Rect::new(self.x + PAD + 2.0, self.y, self.w - 2.0 * PAD - 4.0, 20.0), &st);
         self.y += 28.0;
         self.after_card = false;
