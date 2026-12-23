@@ -31,7 +31,7 @@ fn keys(s: Section) -> &'static [&'static str] {
             "hide_in_capture",
         ],
         Section::Pages => &["pages", "keep_clipboard"],
-        Section::Notices => &["notices", "alert_sound", "huds", "moves"],
+        Section::Notices => &["notices", "alert_sound", "huds", "moves", "agents"],
         Section::Devices => &["devices"],
         Section::Mascot => &["mascot", "mascot_after_s", "mascot_mood"],
         Section::Music => &["lyrics_online", "equalizer", "video_thumb"],
