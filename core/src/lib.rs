@@ -31,6 +31,7 @@ pub mod rusty_skin;
 pub mod settings;
 pub mod settings_layout;
 pub mod settings_theme;
+pub mod settings_tree;
 pub mod shelf;
 pub mod shelf_layout;
 pub mod shell_app;

@@ -113,10 +113,14 @@ pub fn draw(
     let mut s = settings.clone();
     let title = TextStyle::new(28.0).weight(Weight::Semibold).color(c.text);
     ui.c.text(
-        section.title(),
+        super::sidebar::label(section),
         Rect::new(area.x + PAD, 26.0 - scroll, area.w - 2.0 * PAD, 40.0),
         &title,
     );
+    if let Some(group) = super::sidebar::parent(section) {
+        let r = Rect::new(area.x + PAD + 1.0, 12.0 - scroll, area.w - 2.0 * PAD, 16.0);
+        ui.c.text(group, r, &TextStyle::new(12.0).color(c.text2));
+    }
     let mut p = Panel {
         x: area.x,
         w: area.w,

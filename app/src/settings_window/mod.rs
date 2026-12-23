@@ -7,16 +7,17 @@
 
 mod controls;
 mod sections;
+mod sidebar;
 
 use crate::gfx::{Gfx, TextStyle, Weight};
 use crate::icons::Icon;
-use crate::ui::{wid_n, CursorKind, Hit, Input, MouseButton, Ui};
+use crate::ui::{CursorKind, Hit, Input, MouseButton, Ui};
 use crate::window::{displays, Display, MonitorInfo, SETTINGS_CLASS};
 use controls::{Ctl, CtlKey};
 use notchi_core::geom::{Point, Rect};
 use notchi_core::i18n::Text;
 use notchi_core::settings::Settings;
-use notchi_core::settings_layout::{clamp_scroll, sidebar_items};
+use notchi_core::settings_layout::clamp_scroll;
 use notchi_core::settings_theme::{colors, SettingsColors};
 use notchi_core::t;
 use windows::core::{w, Result};
@@ -31,7 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Tamaño inicial y mínimo de la ventana (dp).
 const SIZE: (f32, f32) = (880.0, 600.0);
-/// Alto suficiente para las 12 secciones de la columna izquierda (D130).
+/// Si las secciones no caben en la columna izquierda, se desplaza.
 const MIN: (f32, f32) = (700.0, 480.0);
 /// Columna izquierda.
 const SIDEBAR_W: f32 = notchi_core::settings_layout::SIDEBAR_W;
@@ -65,6 +66,7 @@ pub enum Section {
 }
 
 impl Section {
+    #[cfg(test)]
     pub const ALL: [Section; 12] = [
         Section::General,
         Section::Display,
@@ -172,6 +174,7 @@ pub struct SettingsWindow {
     input: Input,
     hits: Vec<Hit>,
     section: Section,
+    sidebar: sidebar::Sidebar,
     dark: bool,
     /// La skin de Rusty Files, si el notch la sigue (D157).
     skin: Option<notchi_core::rusty_skin::Skin>,
@@ -228,6 +231,7 @@ impl SettingsWindow {
             input: Input::default(),
             hits: Vec::new(),
             section: Section::General,
+            sidebar: Default::default(),
             dark: windows_dark(simulate),
             skin: None,
             simulate,
@@ -475,7 +479,8 @@ impl SettingsWindow {
 
     /// Una tecla (D107): Tab y Mayús+Tab mueven el foco; Espacio o Enter
     /// activan; izquierda y derecha mueven el control; arriba y abajo, sin
-    /// control con el foco, cambian de sección. Escape cierra la lista
+    /// control con el foco, cambian de sección, e izquierda y derecha recogen
+    /// y despliegan su grupo. Escape cierra la lista
     /// desplegada y, si no hay, la ventana.
     fn key(&mut self, vk: u16) -> (Option<LRESULT>, bool) {
         use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -521,13 +526,11 @@ impl SettingsWindow {
                 self.focus_moved = true;
             }
             VK_SPACE | VK_RETURN => self.ctl.key = Some(CtlKey::Activate),
+            VK_LEFT | VK_RIGHT if self.ctl.focus.is_none() => self.sidebar.unfold(self.section, k == VK_RIGHT),
             VK_LEFT => self.ctl.key = Some(CtlKey::Prev),
             VK_RIGHT => self.ctl.key = Some(CtlKey::Next),
             VK_UP | VK_DOWN if self.ctl.focus.is_none() => {
-                let i = Section::ALL.iter().position(|s| *s == self.section).unwrap_or(0);
-                let n = Section::ALL.len();
-                let j = if k == VK_UP { (i + n - 1) % n } else { (i + 1) % n };
-                self.section = Section::ALL[j];
+                self.section = self.sidebar.step(self.section, k == VK_DOWN);
                 self.scroll = 0.0;
                 self.content_h = 0.0;
                 self.ctl.close_menu();
@@ -577,13 +580,9 @@ impl SettingsWindow {
                 let mut ui = Ui::new(&mut canvas, &mut self.input, &mut self.hits, now);
                 self.ctl.begin(c, now, size);
                 let mut section = self.section;
-                draw_window(&mut ui, c, size, &mut section);
-                if self.keyboard && self.ctl.focus.is_none() {
-                    let i = Section::ALL.iter().position(|s| *s == section).unwrap_or(0);
-                    if let Some(r) = sidebar_items(Section::ALL.len()).get(i) {
-                        ui.c.stroke_rrect(r.inset(-3.0, -3.0), 7.0, c.text, 2.0);
-                    }
-                }
+                draw_window(&mut ui, c, size);
+                let ring = self.keyboard && self.ctl.focus.is_none();
+                self.sidebar.draw(&mut ui, c, size.1, &mut section, ring);
                 if section != self.section {
                     self.section = section;
                     self.scroll = 0.0;
@@ -679,34 +678,14 @@ impl Drop for SettingsWindow {
     }
 }
 
-/// El fondo y la columna izquierda con las secciones.
-fn draw_window(ui: &mut Ui, c: &SettingsColors, size: (f32, f32), section: &mut Section) {
+/// El fondo y el título de la columna izquierda.
+fn draw_window(ui: &mut Ui, c: &SettingsColors, size: (f32, f32)) {
     // Como la Configuración de Rusty Files (D145): un solo fondo, el título
     // arriba y la lista con iconos monocromos; la elegida, resaltada y con
     // la raya de énfasis a la izquierda.
     ui.c.fill_rect(Rect::new(0.0, 0.0, size.0, size.1), c.window);
     let title = TextStyle::new(20.0).weight(Weight::Semibold).color(c.text);
     ui.c.text(&TITLE, Rect::new(22.0, 16.0, SIDEBAR_W - 34.0, 32.0), &title);
-    for (i, (s, r)) in Section::ALL.iter().zip(sidebar_items(Section::ALL.len())).enumerate() {
-        let resp = ui.interact(wid_n("set.sec", i as u64), r, CursorKind::Hand);
-        let selected = *s == *section;
-        if selected {
-            ui.c.fill_rrect(r, 4.0, c.hover);
-            ui.c.fill_rrect(r, 4.0, c.hover);
-            ui.c.fill_rrect(Rect::new(r.x, r.center().y - 8.0, 3.0, 16.0), 1.5, c.selected);
-        } else if resp.hovered {
-            ui.c.fill_rrect(r, 4.0, c.hover);
-        }
-        ui.c.icon(s.icon(), Rect::new(r.x + 14.0, r.center().y - 8.0, 16.0, 16.0), c.text);
-        ui.c.text(
-            s.title(),
-            Rect::new(r.x + 44.0, r.y, r.w - 48.0, r.h),
-            &TextStyle::new(14.0).color(c.text),
-        );
-        if resp.clicked {
-            *section = *s;
-        }
-    }
 }
 
 #[cfg(test)]

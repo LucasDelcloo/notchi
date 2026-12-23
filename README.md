@@ -135,7 +135,7 @@ Yes. Frosted and Liquid copy what is behind the notch and keep the graphics card
 <details>
 <summary><b>It covers something I need to click.</b></summary>
 
-Right-click the notch to shrink it to a thin line, make it smaller in Settings → Display, or move it to another display. Only the notch itself catches the mouse; clicks around it go through.
+Right-click the notch to shrink it to a thin line, make it smaller in Settings → General → Display, or move it to another display. Only the notch itself catches the mouse; clicks around it go through.
 </details>
 
 <details>

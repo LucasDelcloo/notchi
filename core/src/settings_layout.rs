@@ -22,20 +22,6 @@ pub const ROW_GAP: f32 = 4.0;
 pub const CARD_GAP: f32 = 20.0;
 pub const NOTE_LINE_H: f32 = 16.0;
 
-/// Las filas de la lista de secciones.
-pub fn sidebar_items(n: usize) -> Vec<Rect> {
-    (0..n)
-        .map(|i| {
-            Rect::new(
-                12.0,
-                SIDEBAR_TOP + i as f32 * (SIDEBAR_ITEM_H + SIDEBAR_GAP),
-                SIDEBAR_W - 24.0,
-                SIDEBAR_ITEM_H,
-            )
-        })
-        .collect()
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowKind {
     Plain,
@@ -154,17 +140,6 @@ pub fn fit_monitors(rects: &[(i32, i32, i32, i32)], area: Rect) -> Vec<Rect> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sidebar_items_are_evenly_spaced() {
-        let r = sidebar_items(11);
-        assert_eq!(r.len(), 11);
-        assert_eq!(r[0].y, SIDEBAR_TOP);
-        for w in r.windows(2) {
-            assert!((w[1].y - (w[0].y + SIDEBAR_ITEM_H + SIDEBAR_GAP)).abs() < 1e-4);
-        }
-        assert!(r.iter().all(|x| x.right() <= SIDEBAR_W));
-    }
 
     #[test]
     fn rows_never_overlap() {

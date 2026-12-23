@@ -135,7 +135,7 @@ Sí. El Esmerilado y el Líquido copian lo que hay detrás del notch y mantienen
 <details>
 <summary><b>Tapa algo que tengo que pulsar.</b></summary>
 
-Un clic derecho en el notch lo deja en una raya. También puede hacerlo más pequeño en Configuración → Pantalla o llevarlo a otra pantalla. Solo el notch coge el ratón; los clics de alrededor pasan.
+Un clic derecho en el notch lo deja en una raya. También puede hacerlo más pequeño en Configuración → General → Pantalla o llevarlo a otra pantalla. Solo el notch coge el ratón; los clics de alrededor pasan.
 </details>
 
 <details>
