@@ -9,7 +9,8 @@
 
 use crate::gfx::{Align, Canvas, TextStyle, Weight};
 use crate::icons::Icon;
-use notchi_core::geom::{palette, Color, Point, Rect};
+use notchi_core::fade::{Fades, HOVER_S, PRESS_S, RELEASE_S, SWITCH_S};
+use notchi_core::geom::{lerp, palette, Color, Point, Rect};
 use notchi_core::memo::Memo;
 use notchi_core::textedit::{cluster_starts, index_at_x, scroll_to_show, Motion, TextEdit};
 
@@ -159,6 +160,8 @@ pub struct Input {
     /// El cursor del campo enfocado (dp de la ventana), para colocar la
     /// ventana de composición del IME; la app lo recoge tras el frame.
     pub caret_rect: Option<Rect>,
+    /// El resalte y la pulsación de cada botón, mientras cambian.
+    pub fades: Fades,
 }
 
 impl Input {
@@ -169,6 +172,7 @@ impl Input {
         self.just_pressed = false;
         self.wheel = 0.0;
         self.keys.clear();
+        self.fades.end_frame();
     }
 }
 
@@ -200,6 +204,28 @@ pub struct TextInputResp {
     pub submitted: bool,
     pub cancelled: bool,
     pub changed: bool,
+}
+
+/// How much a held button shrinks.
+const PRESS_SHRINK: f32 = 0.04;
+
+/// How far a button has gone towards hovered and held (0..=1 each).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Feel {
+    hover: f32,
+    press: f32,
+}
+
+impl Feel {
+    /// `rest`, `hover` or `press`, or a mix on the way between them.
+    fn mix(self, rest: Color, hover: Color, press: Color) -> Color {
+        Color::lerp(Color::lerp(rest, hover, self.hover), press, self.press)
+    }
+
+    /// The same between three opacities of `c`.
+    fn alpha(self, c: Color, rest: f32, hover: f32, press: f32) -> Color {
+        c.with_alpha(lerp(lerp(rest, hover, self.hover), press, self.press))
+    }
 }
 
 /// The button system: two heights and three looks.
@@ -333,18 +359,54 @@ impl<'a, 'g> Ui<'a, 'g> {
     /// cambia el valor).
     pub fn switch(&mut self, id: WidgetId, r: Rect, on: bool, accent: Color) -> bool {
         let resp = self.button(id, r);
-        let track = if on {
-            accent
-        } else if resp.hovered {
-            palette::SURFACE_HOVER
-        } else {
-            palette::TRACK
-        };
-        self.c.fill_rrect(r, r.h / 2.0, track);
+        let f = self.feel(id, &resp);
+        // Al pulsarlo sale ya hacia el otro lado: quien llama cambia el valor
+        // para el fotograma siguiente.
+        let side = |on: bool| if on { 1.0 } else { 0.0 };
+        let t = self.ease(wid_in(id, ".side", 0), side(on), side(on != resp.clicked), SWITCH_S);
+        let off = Color::lerp(palette::TRACK, palette::SURFACE_HOVER, f.hover);
+        self.c.fill_rrect(r, r.h / 2.0, Color::lerp(off, accent, t));
         let d = r.h - 4.0;
-        let x = if on { r.right() - 2.0 - d } else { r.x + 2.0 };
+        let x = lerp(r.x + 2.0, r.right() - 2.0 - d, t);
         self.c.fill_rrect(Rect::new(x, r.y + 2.0, d, d), d / 2.0, palette::ON_ACCENT);
         resp.clicked
+    }
+
+    /// Move `key` towards `to` over `secs` and ask for frames until it is
+    /// there. `rest` is where it is when it has not moved.
+    fn ease(&mut self, key: WidgetId, rest: f32, to: f32, secs: f64) -> f32 {
+        let (v, moving) = self.input.fades.toward(key, rest, to, secs, self.now);
+        self.animating |= moving;
+        v
+    }
+
+    /// How a button answers the pointer: the highlight fades in and out, and
+    /// it gives a little while it is held.
+    fn feel(&mut self, id: WidgetId, resp: &Resp) -> Feel {
+        let press_key = wid_in(id, ".press", 0);
+        if resp.clicked {
+            // A touchpad tap can be over before a frame has seen it held.
+            self.input.fades.put(press_key, 1.0);
+        }
+        let to = |on: bool| if on { 1.0 } else { 0.0 };
+        let secs = if resp.pressed { PRESS_S } else { RELEASE_S };
+        Feel {
+            hover: self.ease(wid_in(id, ".hover", 0), 0.0, to(resp.hovered || resp.pressed), HOVER_S),
+            press: self.ease(press_key, 0.0, to(resp.pressed), secs),
+        }
+    }
+
+    /// Draw a button's face with `f`, a little smaller while it is held.
+    fn pressed_in(&mut self, r: Rect, feel: Feel, f: impl FnOnce(&mut Self)) {
+        if feel.press <= 0.0 {
+            return f(self);
+        }
+        let outer = self.c.save_transform();
+        self.c.scale_about(r.center(), 1.0 - PRESS_SHRINK * feel.press);
+        let snap = self.c.set_text_snap(false);
+        f(self);
+        self.c.set_text_snap(snap);
+        self.c.restore_transform(outer);
     }
 
     /// Invisible clickable area.
@@ -355,46 +417,39 @@ impl<'a, 'g> Ui<'a, 'g> {
     /// Round icon button with hover/pressed background.
     pub fn icon_button(&mut self, id: WidgetId, r: Rect, icon: Icon, color: Color, icon_size: f32) -> Resp {
         let resp = self.button(id, r);
-        let bg = if resp.pressed {
-            palette::SURFACE_PRESSED
-        } else if resp.hovered {
-            palette::SURFACE_HOVER
-        } else {
-            Color::white(0.0)
-        };
-        if bg.a > 0.0 {
-            self.c.fill_rrect(r, r.h.min(r.w) / 2.0, bg);
-        }
-        let ir = Rect::from_center(r.center(), icon_size, icon_size);
-        let col = if resp.pressed { color.mul_alpha(0.8) } else { color };
-        self.c.icon(icon, ir, col);
+        let f = self.feel(id, &resp);
+        let bg = f.mix(Color::white(0.0), palette::SURFACE_HOVER, palette::SURFACE_PRESSED);
+        self.pressed_in(r, f, |ui| {
+            if bg.a > 0.0 {
+                ui.c.fill_rrect(r, r.h.min(r.w) / 2.0, bg);
+            }
+            let ir = Rect::from_center(r.center(), icon_size, icon_size);
+            ui.c.icon(icon, ir, color.mul_alpha(lerp(1.0, 0.8, f.press)));
+        });
         resp
     }
 
     /// Filled capsule button with an optional leading icon.
     pub fn pill_button(&mut self, id: WidgetId, r: Rect, label: &str, icon: Option<Icon>, fill: Color, text: Color) -> Resp {
         let resp = self.button(id, r);
-        let f = if resp.pressed {
-            Color::lerp(fill, Color::white(1.0), 0.18)
-        } else if resp.hovered {
-            Color::lerp(fill, Color::white(1.0), 0.1)
-        } else {
-            fill
-        };
-        self.c.fill_rrect(r, r.h / 2.0, f);
-        let st = TextStyle::new(12.5).weight(Weight::Semibold).color(text).center();
-        match icon {
-            Some(i) => {
-                let (tw, _) = self.c.measure(label, &st, r.w);
-                let total = 14.0 + if label.is_empty() { 0.0 } else { 5.0 + tw };
-                let x = r.x + (r.w - total) / 2.0;
-                self.c.icon(i, Rect::new(x, r.center().y - 7.0, 14.0, 14.0), text);
-                if !label.is_empty() {
-                    self.c.text(label, Rect::new(x + 19.0, r.y, tw + 2.0, r.h), &st.align(Align::Left));
+        let f = self.feel(id, &resp);
+        let lit = |by: f32| Color::lerp(fill, Color::white(1.0), by);
+        self.pressed_in(r, f, |ui| {
+            ui.c.fill_rrect(r, r.h / 2.0, f.mix(fill, lit(0.1), lit(0.18)));
+            let st = TextStyle::new(12.5).weight(Weight::Semibold).color(text).center();
+            match icon {
+                Some(i) => {
+                    let (tw, _) = ui.c.measure(label, &st, r.w);
+                    let total = 14.0 + if label.is_empty() { 0.0 } else { 5.0 + tw };
+                    let x = r.x + (r.w - total) / 2.0;
+                    ui.c.icon(i, Rect::new(x, r.center().y - 7.0, 14.0, 14.0), text);
+                    if !label.is_empty() {
+                        ui.c.text(label, Rect::new(x + 19.0, r.y, tw + 2.0, r.h), &st.align(Align::Left));
+                    }
                 }
+                None => ui.c.text(label, r, &st),
             }
-            None => self.c.text(label, r, &st),
-        }
+        });
         resp
     }
 
@@ -423,57 +478,17 @@ impl<'a, 'g> Ui<'a, 'g> {
     pub fn pill(&mut self, id: WidgetId, r: Rect, label: &str, icon: Option<Icon>, style: PillStyle) -> Resp {
         let resp = self.button(id, r);
         let small = r.h <= 30.0;
+        // A button that can do nothing now does not answer the pointer.
+        let still = Resp::default();
+        let f = self.feel(id, if style == PillStyle::Disabled { &still } else { &resp });
+        let neutral = f.mix(palette::SURFACE, palette::SURFACE_HOVER, palette::SURFACE_PRESSED);
         let (fill, text) = match style {
-            PillStyle::Utility => {
-                let f = if resp.pressed {
-                    Color::white(0.22)
-                } else if resp.hovered {
-                    Color::white(0.15)
-                } else {
-                    palette::SURFACE
-                };
-                (
-                    f,
-                    if resp.hovered || resp.pressed {
-                        palette::TEXT
-                    } else {
-                        palette::TEXT_DIM
-                    },
-                )
-            }
-            PillStyle::Neutral => {
-                let f = if resp.pressed {
-                    Color::white(0.22)
-                } else if resp.hovered {
-                    Color::white(0.15)
-                } else {
-                    palette::SURFACE
-                };
-                (f, palette::TEXT)
-            }
-            PillStyle::Primary(c) => {
-                let a = if resp.pressed {
-                    0.36
-                } else if resp.hovered {
-                    0.28
-                } else {
-                    0.20
-                };
-                (c.with_alpha(a), c)
-            }
-            PillStyle::UtilityAccent(c) => {
-                let f = if resp.pressed {
-                    Color::white(0.22)
-                } else if resp.hovered {
-                    Color::white(0.15)
-                } else {
-                    palette::SURFACE
-                };
-                (f, c)
-            }
+            PillStyle::Utility => (neutral, Color::lerp(palette::TEXT_DIM, palette::TEXT, f.hover)),
+            PillStyle::Neutral => (neutral, palette::TEXT),
+            PillStyle::Primary(c) => (f.alpha(c, 0.20, 0.28, 0.36), c),
+            PillStyle::UtilityAccent(c) => (neutral, c),
             PillStyle::Disabled => (palette::SURFACE, palette::DISABLED),
         };
-        self.c.fill_rrect(r, r.h / 2.0, fill);
         let (size, isz) = if small {
             (crate::gfx::ts::FOOTNOTE, 13.0)
         } else {
@@ -487,12 +502,15 @@ impl<'a, 'g> Ui<'a, 'g> {
             0.0
         };
         let x = r.x + (r.w - iw - tw) / 2.0;
-        if let Some(i) = icon {
-            self.c.icon(i, Rect::new(x, r.center().y - isz / 2.0, isz, isz), text);
-        }
-        if !label.is_empty() {
-            self.c.text(label, Rect::new(x + iw, r.y, tw + 2.0, r.h), &st);
-        }
+        self.pressed_in(r, f, |ui| {
+            ui.c.fill_rrect(r, r.h / 2.0, fill);
+            if let Some(i) = icon {
+                ui.c.icon(i, Rect::new(x, r.center().y - isz / 2.0, isz, isz), text);
+            }
+            if !label.is_empty() {
+                ui.c.text(label, Rect::new(x + iw, r.y, tw + 2.0, r.h), &st);
+            }
+        });
         resp
     }
 
