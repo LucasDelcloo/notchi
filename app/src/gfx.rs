@@ -496,6 +496,9 @@ struct GpuTarget {
 /// Microsoft's PCI vendor id and the Basic Render Driver's device id: a
 /// "hardware" adapter that is really WARP (VMs and CI runners without a GPU).
 const MICROSOFT_VENDOR: u32 = 0x1414;
+/// Frames the GPU renderer presents before its picture is surely on the
+/// screen (measured: the first one shows one refresh late, half the time).
+const GPU_FIRST_FRAMES: u32 = 3;
 const BASIC_RENDER_DEVICE: u32 = 0x8C;
 
 /// A Direct3D 11 device that Direct2D can draw with: the GPU, else WARP.
@@ -818,6 +821,9 @@ pub struct Gfx {
     /// target), and where it was last put: (x, y, w, h) in screen pixels.
     visual: Option<HWND>,
     visual_at: Option<(i32, i32, i32, i32)>,
+    /// The GPU renderer that just stopped: its last picture stands until the
+    /// software renderer's first frame is up.
+    leaving: Option<GpuTarget>,
     /// The app shows the island; the visual window goes with it.
     shown: bool,
     /// Surface (= window) size in pixels.
@@ -974,6 +980,7 @@ impl Gfx {
                 hwnd,
                 visual: None,
                 visual_at: None,
+                leaving: None,
                 shown: false,
                 surf_w: 0,
                 surf_h: 0,
@@ -1067,6 +1074,14 @@ impl Gfx {
         self.gpu.is_some()
     }
 
+    /// Whether the GPU renderer's picture is surely on the screen. Its first
+    /// frame shows a refresh or two after it is presented; until then the
+    /// window's bitmap must keep the last software picture, or the notch is
+    /// gone in between.
+    pub fn gpu_picture_up(&self) -> bool {
+        self.gpu_frames >= GPU_FIRST_FRAMES
+    }
+
     /// Whether the renderer switched since the last call. The window's own
     /// bitmap then holds the other renderer's content (a hit mask, or a
     /// software frame): the app must redraw and push everything again.
@@ -1123,6 +1138,8 @@ impl Gfx {
             Err(e) => return self.gpu_failed(e),
         };
         let started = std::time::Instant::now();
+        // A window holds one composition target at a time.
+        self.hide_leaving();
         let visual = match self.visual {
             Some(v) => v,
             None => match crate::window::create_visual_window(self.hwnd) {
@@ -1219,15 +1236,29 @@ impl Gfx {
 
     /// Let go of the GPU device and draw in software from the next frame.
     fn drop_gpu(&mut self) {
-        // El cristal vive en el dispositivo: se va con él.
-        self.glass = None;
-        self.gpu = None;
-        // The software renderer draws in the island's own window.
+        self.leaving = self.gpu.take();
+        self.hide_leaving();
+        self.draw_in_software();
+    }
+
+    /// The software renderer's frame is up (or nothing shows at all): the
+    /// last GPU picture under or over it can go.
+    fn hide_leaving(&mut self) {
+        if self.leaving.take().is_none() {
+            return;
+        }
         if let Some(v) = self.visual {
             unsafe {
                 let _ = ShowWindow(v, SW_HIDE);
             }
         }
+    }
+
+    /// The software renderer draws from the next frame, in the island's own
+    /// window.
+    fn draw_in_software(&mut self) {
+        // El cristal vive en el dispositivo: se va con él.
+        self.glass = None;
         self.visual_at = None;
         self.gpu_frames = 0;
         self.renderer_changed = true;
@@ -1245,7 +1276,15 @@ impl Gfx {
         if self.gpu.is_none() {
             return;
         }
-        self.drop_gpu();
+        if self.shown {
+            // Until the software frame is up, the last GPU picture stays:
+            // the island's own window only holds the hit mask now, and the
+            // notch would be gone for a frame or two.
+            self.leaving = self.gpu.take();
+            self.draw_in_software();
+        } else {
+            self.drop_gpu();
+        }
         self.layouts.clear();
         self.layout_count = 0;
         self.formats.clear();
@@ -1509,6 +1548,7 @@ impl Gfx {
         };
         if r.is_ok() {
             self.soft_full = false;
+            self.hide_leaving();
         }
         r
     }
@@ -1543,6 +1583,9 @@ impl Gfx {
 
     pub fn set_shown(&mut self, on: bool) {
         self.shown = on;
+        if !on {
+            self.hide_leaving();
+        }
         if let Some(v) = self.visual.filter(|_| self.gpu.is_some() && self.visual_at.is_some()) {
             unsafe {
                 let _ = ShowWindow(v, if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
