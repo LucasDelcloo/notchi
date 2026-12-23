@@ -39,15 +39,16 @@ const RING_W: f32 = 2.5;
 /// Por debajo de este porcentaje el anillo se pone rojo.
 const LOW_BATTERY: u8 = 20;
 
+/// Si queda poca batería y no está cargando.
+fn battery_low(p: &PowerState) -> bool {
+    p.has_battery && !p.charging && p.percent.is_some_and(|pct| pct <= LOW_BATTERY)
+}
+
 /// El anillo de batería centrado en `c`: verde (rojo si queda poca), con
 /// el rayo dentro mientras carga. Nada en un PC sin batería.
 pub fn draw_battery_ring(ui: &mut Ui, p: &PowerState, c: Point) {
     let Some(pct) = p.percent.filter(|_| p.has_battery) else { return };
-    let fill = if pct <= LOW_BATTERY && !p.charging {
-        palette::RED
-    } else {
-        palette::GREEN
-    };
+    let fill = if battery_low(p) { palette::RED } else { palette::GREEN };
     ui.c.ring(c, RING_D / 2.0, RING_W, pct as f32 / 100.0, fill.with_alpha(0.28), fill);
     if p.charging {
         ui.c.icon(Icon::Bolt, Rect::from_center(c, 8.0, 8.0), Color::white(0.95));
@@ -381,7 +382,8 @@ pub fn draw_closed(ui: &mut Ui, st: &AppState, body: Rect) {
                 None => ui.c.fill_rrect(r, 5.0, palette::SURFACE),
             }
         }
-        None => draw_battery_ring(ui, &st.power, Point::new(body.x + 20.0, cy)),
+        None if st.settings.closed_battery.shows(battery_low(&st.power)) => draw_battery_ring(ui, &st.power, Point::new(body.x + 20.0, cy)),
+        None => {}
     }
     // La hora (o la fecha y la hora, D126) entre la pila y el ecualizador.
     let text = closed_label(st);
@@ -476,6 +478,21 @@ mod tests {
         assert_eq!(closed_side(&st), CLOSED_SIDE, "sin miniatura, la pila");
         play(r#"{"media":{"title":"Canción","art":"square"}}"#, &mut st);
         assert_eq!(closed_side(&st), CLOSED_SIDE, "una canción, como siempre");
+    }
+
+    #[test]
+    fn the_battery_is_low_only_off_the_charger() {
+        let p = |percent, charging| PowerState {
+            has_battery: true,
+            charging,
+            percent,
+            ac_online: charging,
+        };
+        assert!(battery_low(&p(Some(LOW_BATTERY), false)));
+        assert!(!battery_low(&p(Some(LOW_BATTERY), true)), "cargando");
+        assert!(!battery_low(&p(Some(LOW_BATTERY + 1), false)));
+        assert!(!battery_low(&p(None, false)), "sin porcentaje no se sabe");
+        assert!(!battery_low(&PowerState::default()), "un PC sin batería");
     }
 
     #[test]

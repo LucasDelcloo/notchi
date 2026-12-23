@@ -103,6 +103,27 @@ pub enum RightClick {
     NextMonitor,
 }
 
+/// Cuándo se ve el anillo de la batería del PC en el notch cerrado.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClosedBattery {
+    #[default]
+    Always,
+    /// Solo cuando queda poca y no está cargando.
+    Low,
+    Never,
+}
+
+impl ClosedBattery {
+    /// Si se ve el anillo; `low` es que queda poca y no está cargando.
+    pub fn shows(self, low: bool) -> bool {
+        match self {
+            ClosedBattery::Always => true,
+            ClosedBattery::Low => low,
+            ClosedBattery::Never => false,
+        }
+    }
+}
+
 /// El estilo del notch (spec de ajustes, 7; los pinta el plan C).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Style {
@@ -512,6 +533,9 @@ pub struct Settings {
     /// La miniatura del vídeo que suena en el notch cerrado (D161).
     #[serde(deserialize_with = "or_bool::<_, true>")]
     pub video_thumb: bool,
+    /// El anillo de la batería del PC en el notch cerrado.
+    #[serde(deserialize_with = "lenient")]
+    pub closed_battery: ClosedBattery,
     /// La fecha completa junto a la hora en el notch cerrado (D126).
     #[serde(deserialize_with = "or_bool::<_, false>")]
     pub clock_date: bool,
@@ -567,6 +591,7 @@ impl Default for Settings {
             lyrics_online: true,
             equalizer: true,
             video_thumb: true,
+            closed_battery: ClosedBattery::Always,
             clock_date: false,
             time_format: TimeFormat::System,
             date_format: DateFormat::Full,
@@ -1045,6 +1070,19 @@ b	c"
         assert_eq!(choose_monitor(&named, &both).unwrap().0, "A");
         assert_eq!(choose_monitor(&MonitorChoice::Primary, &both).unwrap().0, "B");
         assert!(choose_monitor(&MonitorChoice::Primary, &[]).is_none());
+    }
+
+    #[test]
+    fn the_closed_battery_shows_by_default_and_reads_leniently() {
+        assert_eq!(Settings::default().closed_battery, ClosedBattery::Always);
+        let s: Settings = serde_json::from_str(r#"{"closed_battery":"Low"}"#).unwrap();
+        assert_eq!(s.closed_battery, ClosedBattery::Low);
+        let s: Settings = serde_json::from_str(r#"{"closed_battery":"Sometimes"}"#).unwrap();
+        assert_eq!(s.closed_battery, ClosedBattery::Always);
+        let shown = |b: ClosedBattery| (b.shows(false), b.shows(true));
+        assert_eq!(shown(ClosedBattery::Always), (true, true));
+        assert_eq!(shown(ClosedBattery::Low), (false, true));
+        assert_eq!(shown(ClosedBattery::Never), (false, false));
     }
 
     #[test]

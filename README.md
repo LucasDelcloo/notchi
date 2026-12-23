@@ -99,7 +99,7 @@ Five styles, from solid black to liquid glass, plus one that follows Rusty Files
 | --- | --- |
 | **General** | Start with Windows · open on hover (fast, normal, slow) or on click · lift on hover · what a right-click does · language |
 | **Display** | Which display shows the notch, or follow the main one · its size |
-| **Appearance** | Style, and for the glass ones their blur, transparency, edge, colour and shadow · minimal · date and time format · hide in screenshots, screen sharing and full screen |
+| **Appearance** | Style, and for the glass ones their blur, transparency, edge, colour and shadow · minimal · battery on the closed notch · date and time format · hide in screenshots, screen sharing and full screen |
 | **Pages** | Turn each page on or off and change their order · keep the clipboard history after closing |
 | **Notifications and HUD** | Charger, headphones and Internet · volume, brightness, Caps Lock and keyboard language |
 | **Devices** | Read wireless batteries · show them in the bar · low battery alert and its threshold |

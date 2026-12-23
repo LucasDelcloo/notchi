@@ -18,7 +18,8 @@ use crate::window::Display;
 use notchi_core::geom::{Color, Rect};
 use notchi_core::pomodoro::{phase_name, Phase, Preset};
 use notchi_core::settings::{
-    choose_monitor, DateFormat, HoverOpen, MonitorChoice, RightClick, Settings, Style, TimeFormat, MASCOT_AFTER_OPTIONS, PHASE_NAME_MAX,
+    choose_monitor, ClosedBattery, DateFormat, HoverOpen, MonitorChoice, RightClick, Settings, Style, TimeFormat, MASCOT_AFTER_OPTIONS,
+    PHASE_NAME_MAX,
 };
 use notchi_core::settings_layout::{fit_monitors, lay_out, water_hour_ranges, CardSpec, RowKind, CARD_GAP, PAD};
 
@@ -435,7 +436,7 @@ fn appearance(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
     if !follows_rusty_skin(s) {
         glass_controls::draw(ui, ctl, p, s);
     }
-    let rows = p.card(ui, ctl, &[RowKind::TwoLine, RowKind::TwoLine]);
+    let rows = p.card(ui, ctl, &[RowKind::TwoLine; 3]);
     switch_row(
         ui,
         ctl,
@@ -462,6 +463,27 @@ fn appearance(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
         )),
         &mut s.clock_date,
     );
+    let slot = row(
+        ui,
+        rows[2],
+        None,
+        t!("Batería en el notch cerrado", "Battery on the closed notch"),
+        Some(t!("El anillo junto a la hora", "The ring next to the time")),
+        SEGMENTED_W,
+        ctl.c(),
+    );
+    const BATTERY: [ClosedBattery; 3] = [ClosedBattery::Always, ClosedBattery::Low, ClosedBattery::Never];
+    let at = BATTERY.iter().position(|b| *b == s.closed_battery).unwrap_or(0);
+    if let Some(i) = segmented(
+        ui,
+        ctl,
+        wid("set.closed_battery"),
+        slot,
+        &[t!("Siempre", "Always"), t!("Si queda poca", "When low"), t!("Nunca", "Never")],
+        at,
+    ) {
+        s.closed_battery = BATTERY[i];
+    }
     let rows = p.card(ui, ctl, &[RowKind::Plain; 2]);
     let slot = row(ui, rows[1], None, t!("Formato de fecha", "Date format"), None, SEGMENTED_W, ctl.c());
     const DATES: [DateFormat; 4] = [DateFormat::Full, DateFormat::Short, DateFormat::DayMonth, DateFormat::Numeric];
