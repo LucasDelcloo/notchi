@@ -2477,7 +2477,6 @@ impl App {
         // contenido del otro en el bitmap de la ventana: enviar la máscara
         // entera y redibujar todo.
         let mut renderer_changed = false;
-        let mut mask_waits = false;
         if drawn {
             renderer_changed = self.gfx.take_renderer_changed();
             let (x, y) = (self.surface.x, self.surface.y);
@@ -2490,9 +2489,11 @@ impl App {
                 self.prev_canvas_px = None;
             }
             if self.gfx.needs_hit_mask() {
-                mask_waits = !self.gfx.gpu_picture_up();
-                if !mask_waits {
+                if self.gfx.gpu_picture_up() {
                     self.update_hit_mask(now);
+                } else {
+                    // El cambio sigue a medias: hace falta otro frame.
+                    renderer_changed = true;
                 }
             }
         }
@@ -2527,7 +2528,7 @@ impl App {
         // Movimiento de verdad: ni el redibujado por cambiar de renderer ni
         // los frames ambientales (`ui_live`, el ecualizador) cuentan.
         let motion = !self.island.settled() || anim || repaint || had_cmds || self.outgoing.is_some() || glass_fading;
-        let moving = motion || renderer_changed || mask_waits;
+        let moving = motion || renderer_changed;
         // Ambiental: la barra de progreso abierta a ~30 fps, el ecualizador
         // cerrado a ~8 fps (D39).
         let hz = self.clock.nominal_hz();
