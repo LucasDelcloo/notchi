@@ -1486,6 +1486,7 @@ impl App {
                 self.pomodoro_tick();
                 self.check_tasks();
                 self.check_water();
+                self.check_moves();
             }
             TIMER_POMODORO => {
                 unsafe {
@@ -1720,6 +1721,7 @@ impl App {
                     Err(e) => pwarn!("sim: bad settings ({e})"),
                 }
             }
+            AppEvent::SimMove => self.offer_move(),
             AppEvent::SimAskAutostart => self.offer_system(PeekKind::AskAutostart),
             AppEvent::Resumed => {
                 self.resumed_at = Some(clock::mono());
@@ -2799,6 +2801,27 @@ impl App {
         }
     }
 
+    /// Si lleva demasiado sentado, se lo dice; en mitad de una concentración
+    /// del Pomodoro, no: espera a que acabe.
+    fn check_moves(&mut self) {
+        let due = self.st.moves.tick(clock::mono(), idle_seconds(), &self.st.settings.moves);
+        let p = &self.st.pomodoro;
+        let focusing = p.is_running() && p.phase == notchi_core::pomodoro::Phase::Focus;
+        if due && !focusing {
+            self.offer_move();
+        }
+    }
+
+    /// Sale si el notch está libre; si no, se vuelve a mirar al minuto. No
+    /// suena: es una sugerencia.
+    fn offer_move(&mut self) {
+        if !self.alert_must_wait() {
+            pinfo!("moves: time to move");
+            self.st.moves.show(clock::mono());
+            self.show_peek(PeekKind::Move, false);
+        }
+    }
+
     /// Lo que se ve ahora con el notch cerrado (spec de avisos y HUDs, 6.1).
     fn showing(&self) -> Showing {
         match (&self.peek, &self.hud) {
@@ -3618,6 +3641,7 @@ impl App {
                     }
                     self.refresh_settings_window();
                 }
+                Command::DismissPeek => self.end_peek(),
                 Command::SetPage(p) => self.set_page(p),
                 Command::Drink => self.drink(),
                 Command::RefreshDevices => {
@@ -3755,6 +3779,7 @@ fn draw_mode(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect) {
         Mode::Lyrics => pages::draw_lyrics_mode(ui, st, body),
         Mode::Peek(PeekKind::Water) => activities::draw_water_peek(ui, st, body),
         Mode::Peek(PeekKind::Task(id)) => activities::draw_task_peek(ui, st, body, *id),
+        Mode::Peek(PeekKind::Move) => crate::move_peek::draw(ui, st, body),
         Mode::Peek(PeekKind::AskAutostart) => activities::draw_autostart_peek(ui, st, body),
         Mode::Peek(k) => activities::draw_system_peek(ui, body, k),
         Mode::Hud(k) => activities::draw_hud(ui, body, k),
@@ -4082,13 +4107,14 @@ fn system_log_name(kind: &PeekKind) -> &'static str {
         PeekKind::Network { online: true, .. } => "network back",
         PeekKind::Water => "water",
         PeekKind::Task(_) => "task",
+        PeekKind::Move => "move",
         PeekKind::AskAutostart => "autostart question",
     }
 }
 
 /// Si el aviso es un recordatorio (agua o "Time's up"), con botones y cola.
 fn is_reminder(kind: &PeekKind) -> bool {
-    matches!(kind, PeekKind::Water | PeekKind::Task(_) | PeekKind::AskAutostart)
+    matches!(kind, PeekKind::Water | PeekKind::Task(_) | PeekKind::Move | PeekKind::AskAutostart)
 }
 
 /// La página que abre un clic en un aviso fuera de sus botones.
@@ -4248,6 +4274,7 @@ fn system_peek_allowed(k: &PeekKind, s: &Settings) -> bool {
         PeekKind::Network { .. } => s.notices.network,
         PeekKind::Water => s.pages.water && s.water.reminders,
         PeekKind::Task(_) => s.pages.todo && s.todo.alerts,
+        PeekKind::Move => s.moves.on,
         PeekKind::AskAutostart => true,
     }
 }

@@ -71,7 +71,7 @@ Escriba una tarea y pulse Enter. El planificador enseña el mes: arrastre una ta
 
 ### Avisa y se va
 
-Auriculares, cargador, batería baja, una tarea a su hora, el agua, Internet perdido y recuperado; y el volumen, el brillo, Bloq Mayús y el idioma del teclado. Apague los que no quiera.
+Auriculares, cargador, batería baja, una tarea a su hora, el agua, Internet perdido y recuperado; y el volumen, el brillo, Bloq Mayús y el idioma del teclado. Apague los que no quiera. También puede recordarle que se mueva tras mucho rato ante el PC; ese viene apagado.
 
 <p align="center"><img src=".github/readme/notices-es.webp" width="830" alt="Seis avisos: auriculares conectados, cargando, batería baja del ratón, una tarea a su hora, hora de beber agua y el volumen"></p>
 

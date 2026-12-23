@@ -25,6 +25,7 @@ mod icons;
 mod island;
 mod language;
 mod mascot;
+mod move_peek;
 mod pages;
 mod paths;
 mod saver;

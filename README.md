@@ -71,7 +71,7 @@ Type a task and press Enter. Open the planner to see the month, drag a task to a
 
 ### It tells you, then leaves
 
-Headphones, charger, low battery, a task that is due, water, Internet lost and back; and small displays for volume, brightness, Caps Lock and keyboard language. Turn off the ones you don't want.
+Headphones, charger, low battery, a task that is due, water, Internet lost and back; and small displays for volume, brightness, Caps Lock and keyboard language. Turn off the ones you don't want. It can also remind you to move after a long stretch at the PC; that one is off until you turn it on.
 
 <p align="center"><img src=".github/readme/notices-en.webp" width="830" alt="Six notices: headphones connected, charging, low mouse battery, a task due, time to drink water and the volume"></p>
 

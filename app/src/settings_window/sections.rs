@@ -844,6 +844,40 @@ fn notices(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
             "With Caps Lock and Keyboard language off, Notchi stops watching the keyboard."
         ),
     );
+    moves(ui, ctl, p, s);
+}
+
+/// Las pausas para moverse, y cada cuánto si están encendidas.
+fn moves(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
+    use notchi_core::settings::MOVE_RANGE;
+    let m = &mut s.moves;
+    p.header(ui, ctl, t!("Pausas", "Breaks"));
+    let kinds = [RowKind::TwoLine, RowKind::Plain];
+    let rows = p.card(ui, ctl, &kinds[..if m.on { 2 } else { 1 }]);
+    switch_row(
+        ui,
+        ctl,
+        rows[0],
+        "set.moves",
+        Some((Icon::Coffee, Color::hex(0x30D158))),
+        t!("Recordar moverse", "Remind me to move"),
+        Some(t!("Tras mucho rato seguido ante el PC", "After a long stretch at the PC")),
+        &mut m.on,
+    );
+    if let Some(r) = rows.get(1) {
+        let label = format!("{} min", m.every_min);
+        let title = t!("Cada", "Every");
+        let range = (MOVE_RANGE.0, MOVE_RANGE.1, 5);
+        stepper_row(ui, ctl, *r, "set.moves.every", title, &mut m.every_min, range, &label);
+    }
+    p.note(
+        ui,
+        ctl,
+        t!(
+            "Cinco minutos sin tocar el ratón ni el teclado ya cuentan como pausa. Durante una concentración del Pomodoro, espera.",
+            "Five minutes away from the mouse and keyboard already count as a break. It waits while a Pomodoro focus is running."
+        ),
+    );
 }
 
 fn mascot(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {

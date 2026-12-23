@@ -78,6 +78,8 @@ pub enum Command {
     SaveSettings,
     /// La respuesta a "¿Iniciar Notchi con Windows?" (D148).
     AnswerAutostart(bool),
+    /// Quitar el aviso que se ve.
+    DismissPeek,
     /// La página Portapapeles (D142).
     Clip(ClipCmd),
     /// Pedir una ronda de lecturas de batería de los dispositivos.

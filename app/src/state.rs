@@ -40,6 +40,8 @@ pub enum PeekKind {
     Water,
     /// "Time's up" de una tarea (spec 6.4, D75): Snooze y Done.
     Task(u64),
+    /// Toca moverse un poco (`notchi_core::moves`): con botón Vale.
+    Move,
     /// "¿Iniciar Notchi con Windows?", una vez, como complemento de Rusty
     /// Files (D148): No y Sí.
     AskAutostart,
@@ -276,6 +278,8 @@ pub struct AppState {
     /// por ruta tal como está guardada; vacío hasta que el trabajador
     /// contesta.
     pub shelf_info: std::collections::HashMap<String, notchi_core::shelf::PathInfo>,
+    /// Lo que se lleva sentado, y la pausa que se propone.
+    pub moves: notchi_core::moves::Moves,
     /// Un arrastre de archivos está sobre el notch: lo que pasaría al
     /// soltarlo (la página Shelf enseña la zona de soltar, D83).
     pub drop_zone: Option<notchi_core::shelf::DropVerdict>,
@@ -328,6 +332,7 @@ impl AppState {
             volume: VolumeState::default(),
             planner_size: (crate::pages::PLANNER_W, crate::pages::PLANNER_H),
             shelf_info: std::collections::HashMap::new(),
+            moves: Default::default(),
             drop_zone: None,
             mascot: None,
             devices: Default::default(),

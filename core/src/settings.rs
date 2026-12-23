@@ -444,6 +444,25 @@ impl Default for TodoSettings {
     }
 }
 
+/// Cada cuánto se puede pedir una pausa (min).
+pub const MOVE_RANGE: (u32, u32) = (20, 120);
+
+/// Las pausas para moverse: apagadas de serie.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MoveSettings {
+    #[serde(deserialize_with = "or_bool::<_, false>")]
+    pub on: bool,
+    #[serde(deserialize_with = "or_u32::<_, 45>")]
+    pub every_min: u32,
+}
+
+impl Default for MoveSettings {
+    fn default() -> Self {
+        Self { on: false, every_min: 45 }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -523,6 +542,9 @@ pub struct Settings {
     pub date_format: DateFormat,
     #[serde(deserialize_with = "lenient")]
     pub todo: TodoSettings,
+    /// Las pausas para moverse.
+    #[serde(deserialize_with = "lenient")]
+    pub moves: MoveSettings,
     #[serde(deserialize_with = "lenient")]
     pub style: Style,
     /// Los ajustes de cada cristal (v5, D133): cada uno los suyos.
@@ -571,6 +593,7 @@ impl Default for Settings {
             time_format: TimeFormat::System,
             date_format: DateFormat::Full,
             todo: TodoSettings::default(),
+            moves: MoveSettings::default(),
             style: Style::Classic,
             frost_glass: GlassPrefs::defaults(Style::Frost),
             liquid_glass: GlassPrefs::defaults(Style::Liquid),
@@ -737,6 +760,7 @@ impl Settings {
             w.to_hour = d.to_hour;
         }
         self.todo.snooze_min = self.todo.snooze_min.clamp(1, 60);
+        self.moves.every_min = self.moves.every_min.clamp(MOVE_RANGE.0, MOVE_RANGE.1);
         self.mascot_after_s = *MASCOT_AFTER_OPTIONS
             .iter()
             .min_by_key(|o| o.abs_diff(self.mascot_after_s))

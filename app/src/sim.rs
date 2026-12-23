@@ -56,6 +56,9 @@ pub fn parse(json: &str) -> Option<AppEvent> {
     if let Some(b) = v.get("brightness") {
         return byte(b).map(AppEvent::Brightness);
     }
+    if v.get("move").is_some() {
+        return Some(AppEvent::SimMove);
+    }
     if v.get("ask_autostart").is_some() {
         return Some(AppEvent::SimAskAutostart);
     }
@@ -147,6 +150,7 @@ pub fn kind(ev: &AppEvent) -> &'static str {
         AppEvent::Network { .. } => "network",
         AppEvent::Brightness(_) => "brightness",
         AppEvent::Resumed => "resume",
+        AppEvent::SimMove => "move",
         AppEvent::SimAskAutostart => "ask_autostart",
         AppEvent::SimSettings(_) => "settings",
         AppEvent::Device(_) => "device",

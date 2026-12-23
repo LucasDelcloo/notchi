@@ -147,7 +147,7 @@ pub fn system_peek_text(kind: &PeekKind) -> (String, String) {
             name.clone(),
             format!("{LOW_BATTERY_TEXT} · {}", notchi_core::i18n::percent(percent)),
         ),
-        PeekKind::Water | PeekKind::Task(_) | PeekKind::AskAutostart => (String::new(), String::new()),
+        PeekKind::Water | PeekKind::Task(_) | PeekKind::Move | PeekKind::AskAutostart => (String::new(), String::new()),
     };
     (title, sub)
 }
@@ -202,7 +202,7 @@ pub fn draw_system_peek(ui: &mut Ui, body: Rect, kind: &PeekKind) {
             );
             ui.c.icon(device_icon(*kind), Rect::from_center(icon_c, 13.0, 13.0), Color::white(0.95));
         }
-        PeekKind::Water | PeekKind::Task(_) | PeekKind::AskAutostart => return,
+        PeekKind::Water | PeekKind::Task(_) | PeekKind::Move | PeekKind::AskAutostart => return,
     }
     let (title, sub) = system_peek_text(kind);
     ui.c.text(

@@ -136,6 +136,8 @@ pub enum AppEvent {
     Foreground,
     /// El PC volvió de suspensión.
     Resumed,
+    /// Solo pruebas: el aviso de moverse.
+    SimMove,
     /// Solo en pruebas (`STABAR_SIMULATE`): la pregunta de arranque con
     /// Windows de un complemento (D148), sin mirar la clave Run.
     SimAskAutostart,
