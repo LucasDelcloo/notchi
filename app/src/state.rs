@@ -235,6 +235,7 @@ pub fn apply_lyrics(st: &mut AppState, track_key: &str, result: LyricsResult) {
 pub struct PageUiState {
     pub header: crate::pages::header::HeaderUi,
     pub music: crate::pages::music::MusicUi,
+    pub water: crate::pages::water::WaterUi,
     pub lyrics: crate::pages::lyrics::LyricsUi,
     pub todo: crate::pages::todo::TodoUi,
     pub planner: crate::pages::planner::PlannerUi,

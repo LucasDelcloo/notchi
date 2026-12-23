@@ -10,6 +10,7 @@ use crate::state::AppState;
 use crate::ui::{wid, PillStyle, Ui};
 use notchi_core::geom::{palette, Rect};
 use notchi_core::i18n::Text;
+use notchi_core::roll::{Roll, ONES};
 use notchi_core::water::{by_hour, fmt_liters, percent, today_ml};
 
 // Textos de la interfaz (en español, D111).
@@ -37,6 +38,55 @@ const CHART_LABEL_HOURS: [usize; 4] = [0, 6, 12, 18];
 /// Opacidad de las horas que no son la actual.
 const PAST_ALPHA: f32 = 0.45;
 
+/// Lo que la página recuerda entre fotogramas.
+#[derive(Debug, Default)]
+pub struct WaterUi {
+    liters: Roll,
+    /// Se acaba de pulsar Drink aquí: los litros nuevos ruedan. Los que
+    /// cambian por otra cosa (otro día, un aviso) aparecen sin más.
+    drank: bool,
+}
+
+/// Los litros en `r`, cada cifra rodando hacia la suya.
+fn draw_liters(ui: &mut Ui, roll: &Roll, r: Rect) {
+    let st = TextStyle::new(AMOUNT_SIZE).weight(Weight::Bold).tabular();
+    let point = if notchi_core::i18n::is_en() { "." } else { "," };
+    let (digit_w, line) = ui.c.measure("0", &st, r.w);
+    let point_w = ui.c.measure(point, &st, r.w).0;
+    let moving = !roll.done(ui.now);
+    if moving {
+        ui.request_anim();
+        ui.c.clip(r);
+    }
+    let snap = ui.c.set_text_snap(!moving);
+    let mut x = r.x;
+    for (i, p) in roll.at(ui.now).into_iter().enumerate() {
+        if p.shown <= 0.0 {
+            continue;
+        }
+        if i == ONES + 1 {
+            ui.c.with_alpha(p.shown, |c| c.text(point, Rect::new(x, r.y, point_w + 2.0, r.h), &st));
+            x += point_w * p.shown;
+        }
+        // La cifra que se va sube, y la siguiente entra por debajo.
+        let part = p.digit.fract();
+        for (step, off) in [(0, -part), (1, 1.0 - part)] {
+            let alpha = p.shown * (1.0 - off.abs());
+            if alpha > 0.0 {
+                let digit = ((p.digit as u32 + step) % 10).to_string();
+                let at = Rect::new(x, r.y + off * line, digit_w + 2.0, r.h);
+                ui.c.with_alpha(alpha, |c| c.text(&digit, at, &st));
+            }
+        }
+        x += digit_w * p.shown;
+    }
+    ui.c.text(" L", Rect::new(x, r.y, 40.0, r.h), &st);
+    ui.c.set_text_snap(snap);
+    if moving {
+        ui.c.unclip();
+    }
+}
+
 /// Dibuja la página sobre `body` y atiende su entrada.
 pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect) {
     let at = |(x, y, w, h): (f32, f32, f32, f32)| Rect::new(body.x + x, body.y + y, w, h);
@@ -45,7 +95,16 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect) {
     let ml = today_ml(&st.store.water, today);
     let pct = percent(ml, cfg.goal_ml);
 
-    ui.c.text(&fmt_liters(ml), at(AMOUNT), &TextStyle::new(AMOUNT_SIZE).weight(Weight::Bold));
+    let wu = &mut st.ui.water;
+    let hundredths = (ml + 5) / 10;
+    if wu.liters.value() != Some(hundredths) {
+        if std::mem::take(&mut wu.drank) {
+            wu.liters.roll(hundredths, ui.now);
+        } else {
+            wu.liters.snap(hundredths);
+        }
+    }
+    draw_liters(ui, &wu.liters, at(AMOUNT));
     let liters = fmt_liters(cfg.goal_ml);
     let goal = notchi_core::tf!("de {liters} · {pct} %", "of {liters} · {pct}%");
     ui.c.text(&goal, at(GOAL), &TextStyle::new(GOAL_SIZE).color(palette::TEXT_DIM));
@@ -65,6 +124,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect) {
         PillStyle::Primary(palette::WATER),
     );
     if drink.clicked {
+        st.ui.water.drank = true;
         cmds.push(Command::Drink);
     }
     let small = TextStyle::new(SMALL_SIZE).color(palette::TEXT_DIM);
