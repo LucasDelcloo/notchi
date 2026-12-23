@@ -507,6 +507,12 @@ impl SettingsWindow {
             }
         }
         if k == VK_ESCAPE {
+            if self.ctl.reorder.lifted().is_some() {
+                self.ctl.reorder.cancel();
+                cancel_press(&mut self.input);
+                self.invalidate();
+                return done;
+            }
             if self.ctl.menu_open() {
                 self.ctl.close_menu();
                 self.invalidate();

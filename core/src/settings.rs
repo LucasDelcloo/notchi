@@ -166,6 +166,19 @@ impl PageOrder {
         self.0.iter().map(|i| PAGE_KEYS[*i as usize]).collect()
     }
 
+    /// La página del puesto `from` pasa al `to`; las de en medio se corren.
+    pub fn move_to(&mut self, from: usize, to: usize) {
+        let n = self.0.len();
+        if from >= n || to >= n {
+            return;
+        }
+        if from < to {
+            self.0[from..=to].rotate_left(1);
+        } else {
+            self.0[to..=from].rotate_right(1);
+        }
+    }
+
     /// Sube (`-1`) o baja (`+1`) la página que está en el puesto `slot`.
     pub fn shift(&mut self, slot: usize, by: isize) {
         let to = slot as isize + by;
@@ -1117,6 +1130,18 @@ b	c"
         assert!(!n.devices);
         assert_eq!(n.bluetooth, s.notices.headphones);
         assert_eq!(s.settings_version, 6);
+    }
+
+    #[test]
+    fn a_dragged_page_pushes_the_ones_between() {
+        let mut o = PageOrder([0, 1, 2, 3, 4, 5, 6]);
+        o.move_to(0, 3);
+        assert_eq!(o.0, [1, 2, 3, 0, 4, 5, 6]);
+        o.move_to(3, 0);
+        assert_eq!(o.0, [0, 1, 2, 3, 4, 5, 6]);
+        o.move_to(2, 2);
+        o.move_to(1, 9);
+        assert_eq!(o.0, [0, 1, 2, 3, 4, 5, 6]);
     }
 
     #[test]

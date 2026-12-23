@@ -62,6 +62,8 @@ pub struct Ctl {
     pub key: Option<CtlKey>,
     /// Dónde quedó el control con el foco (para desplazar el panel hasta él).
     pub focus_rect: Option<Rect>,
+    /// Las páginas mientras se arrastran.
+    pub reorder: notchi_core::reorder::Reorder,
     counter: usize,
     ring: Option<(Rect, f32)>,
     /// Posición animada (0 a 1, o el índice del segmento) de cada control.

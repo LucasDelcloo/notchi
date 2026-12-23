@@ -15,7 +15,7 @@ use crate::gfx::{TextStyle, Weight};
 use crate::icons::Icon;
 use crate::ui::{wid, wid_n, CursorKind, FieldLook, Ui};
 use crate::window::Display;
-use notchi_core::geom::{Color, Rect};
+use notchi_core::geom::{Color, Point, Rect};
 use notchi_core::pomodoro::{phase_name, Phase, Preset};
 use notchi_core::settings::{
     choose_monitor, DateFormat, HoverOpen, MonitorChoice, RightClick, Settings, Style, TimeFormat, MASCOT_AFTER_OPTIONS, PHASE_NAME_MAX,
@@ -62,6 +62,19 @@ impl Panel {
         self.y = b.bottom() + CARD_GAP;
         self.after_card = true;
         rows
+    }
+
+    /// Los huecos de una tarjeta de `n` filas que se dibujan aparte, porque
+    /// se mueven.
+    fn loose_card(&mut self, n: usize) -> Vec<Rect> {
+        let spec = CardSpec {
+            rows: vec![RowKind::Plain; n],
+            footer_lines: 0,
+        };
+        let (mut rows, boxes, _) = lay_out(&[spec], self.w, self.y);
+        self.y = boxes[0].bottom() + CARD_GAP;
+        self.after_card = true;
+        rows.remove(0).into_iter().map(|r| r.offset(self.x, 0.0)).collect()
     }
 
     /// Una tarjeta de alto libre (el dibujo de los monitores, los estilos).
@@ -570,7 +583,7 @@ fn style_preview(ui: &mut Ui, r: Rect, style: Style) {
 }
 
 fn pages(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
-    let rows = p.card(ui, ctl, &[RowKind::Plain; 7]);
+    let rows = p.loose_card(s.pages.order.0.len());
     let on = [
         s.pages.music,
         s.pages.pomodoro,
@@ -585,10 +598,54 @@ fn pages(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
     .count();
     // En el orden del usuario, con ↑ y ↓ para moverlas (D128); en
     // `PAGE_KEYS`, la posición de cada una.
-    let order = s.pages.order;
     let mut shift = None;
     let c = ctl.c();
-    for (slot, (&page, r)) in order.0.iter().zip(rows).enumerate() {
+    let (count, top) = (s.pages.order.0.len(), rows[0].y);
+    let pitch = rows[1].y - top;
+    // Se agarran por cualquier parte que no sea un control.
+    let drag_id = |page: u8| wid_n("set.page.drag", page as u64);
+    let pressed = s
+        .pages
+        .order
+        .0
+        .iter()
+        .position(|p| ui.input.down && ui.input.pressed_id == Some(drag_id(*p)));
+    let released = s
+        .pages
+        .order
+        .0
+        .iter()
+        .any(|p| ui.input.released.is_some_and(|(id, _)| id == drag_id(*p)));
+    if let (Some(from), Some(m)) = (pressed, ui.input.mouse) {
+        ctl.reorder.hold(s.pages.order.0[from], from, count, (m.y - top) / pitch);
+    } else if released {
+        if let Some((from, to)) = ctl.reorder.drop_row() {
+            s.pages.order.move_to(from, to);
+        }
+    } else {
+        ctl.reorder.cancel();
+    }
+    let order = s.pages.order;
+    let lifted = ctl.reorder.lifted();
+    // La que se arrastra, al final: pasa por encima de las demás.
+    let mut turns: Vec<(usize, u8)> = order.0.iter().copied().enumerate().collect();
+    turns.sort_by_key(|(_, page)| Some(*page) == lifted);
+    for (slot, page) in turns {
+        let (at, moving) = ctl.reorder.place(page, slot, ui.now);
+        if moving {
+            ui.request_anim();
+        }
+        let r = Rect::new(rows[slot].x, top + at * pitch, rows[slot].w, rows[slot].h);
+        let grab = ui.interact(drag_id(page), r, CursorKind::Hand);
+        let up = Some(page) == lifted;
+        if up {
+            let shadow = Color::rgba(0.0, 0.0, 0.0, 0.18);
+            ui.c.fill_rrect(r.offset(0.0, 4.0).inset(-2.0, -2.0), 8.0, shadow);
+            ui.c.fill_rrect(r, notchi_core::settings_layout::CARD_R, c.window);
+        }
+        card_box(ui, r, c);
+        let ink = if up || grab.hovered { c.text2 } else { c.text2.with_alpha(0.4) };
+        grip(ui, r, ink);
         let (key, title, icon, color) = match page {
             0 => ("set.page.music", t!("Música y vídeo", "Music & video"), Icon::Music, 0xFF375F),
             1 => ("set.page.pomodoro", "Pomodoro", Icon::Timer, 0xFF7A59),
@@ -635,8 +692,8 @@ fn pages(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
         ui,
         ctl,
         t!(
-            "Las flechas cambian el orden de las páginas. Siempre queda al menos una encendida.",
-            "The arrows change the order of the pages. At least one page always stays on."
+            "Arrastre una página, o use las flechas, para cambiar el orden. Siempre queda al menos una encendida.",
+            "Drag a page, or use the arrows, to change the order. At least one page always stays on."
         ),
     );
     // El historial del portapapeles (D142): de serie, solo en memoria.
@@ -659,6 +716,15 @@ fn pages(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
             "Anything password managers mark as private never enters the history, and nothing leaves your PC."
         ),
     );
+}
+
+/// Los seis puntos que dicen que la fila `r` se puede arrastrar.
+fn grip(ui: &mut Ui, r: Rect, ink: Color) {
+    for i in 0..6 {
+        let (col, line) = ((i % 2) as f32, (i / 2) as f32);
+        let dot = Point::new(r.x + 6.5 + col * 4.0, r.center().y + (line - 1.0) * 4.0);
+        ui.c.fill_circle(dot, 1.0, ink);
+    }
 }
 
 /// Ajustes > Dispositivos (spec de dispositivos, 6.3).
