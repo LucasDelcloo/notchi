@@ -5,6 +5,7 @@ pub mod addon;
 pub mod alerts;
 pub mod cliphist;
 pub mod datetime;
+pub mod defaults;
 pub mod devices;
 pub mod equalizer;
 pub mod frametime;

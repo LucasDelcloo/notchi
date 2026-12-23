@@ -109,6 +109,8 @@ Five styles, from solid black to liquid glass, plus one that follows Rusty Files
 | **Water** | Daily goal and sip size · reminders: from, until and how often |
 | **Tasks** | "It's time" alerts and how long Snooze waits |
 
+**Reset section**, next to the title of a section you have changed, brings it back to how it came. You can undo it.
+
 </details>
 
 ## Your privacy

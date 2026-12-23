@@ -185,6 +185,8 @@ pub struct SettingsWindow {
     /// El alto del contenido de la sección en el último frame: la rueda se
     /// acota con él antes de dibujar (D117).
     content_h: f32,
+    /// El botón de restablecer la sección, y lo que hace falta para deshacer.
+    reset: sections::reset::Reset,
     /// Los monitores conectados (se releen con `WM_DISPLAYCHANGE`).
     displays: Vec<Display>,
     /// Los dispositivos con batería que ve la app (`set_devices`).
@@ -236,6 +238,7 @@ impl SettingsWindow {
             preview: None,
             scroll: 0.0,
             content_h: 0.0,
+            reset: Default::default(),
             displays: displays(),
             devices: Vec::new(),
             focus_moved: false,
@@ -608,6 +611,10 @@ impl SettingsWindow {
                     &self.displays,
                     &self.devices,
                 );
+                let new = self
+                    .reset
+                    .draw(&mut ui, &mut self.ctl, panel, self.scroll, section, settings)
+                    .or(new);
                 ui.c.unclip();
                 self.ctl.finish(&mut ui);
                 // Un deslizador del cristal que se arrastra: la app lo enseña ya (D133).

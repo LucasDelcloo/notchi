@@ -11,6 +11,7 @@ use notchi_core::i18n::{choice_index, from_choice, Lang, Text};
 use notchi_core::t;
 
 mod glass_controls;
+pub mod reset;
 use crate::gfx::{TextStyle, Weight};
 use crate::icons::Icon;
 use crate::ui::{wid, wid_n, CursorKind, FieldLook, Ui};
