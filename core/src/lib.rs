@@ -42,4 +42,5 @@ pub mod textedit;
 pub mod timeline;
 pub mod todo;
 pub mod urlenc;
+pub mod visit;
 pub mod water;

@@ -281,6 +281,9 @@ pub struct AppState {
     pub drop_zone: Option<notchi_core::shelf::DropVerdict>,
     /// La mascota, mientras el notch está en reposo (D101).
     pub mascot: Option<notchi_core::mascot::Mascot>,
+    /// Sus visitas mientras se usa el PC, y hacia dónde queda el puntero.
+    pub visits: notchi_core::visit::Visits,
+    pub mascot_look: (f32, f32),
     /// La batería de los dispositivos, unidas sus fuentes.
     pub devices: notchi_core::devices::DeviceBook,
     /// Qué dispositivos ya avisaron de batería baja.
@@ -330,6 +333,8 @@ impl AppState {
             shelf_info: std::collections::HashMap::new(),
             drop_zone: None,
             mascot: None,
+            visits: Default::default(),
+            mascot_look: (0.0, 0.0),
             devices: Default::default(),
             low_battery: Default::default(),
             devices_round_s: None,

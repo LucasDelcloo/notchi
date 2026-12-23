@@ -139,6 +139,8 @@ pub enum AppEvent {
     /// Solo en pruebas (`STABAR_SIMULATE`): la pregunta de arranque con
     /// Windows de un complemento (D148), sin mirar la clave Run.
     SimAskAutostart,
+    /// Solo pruebas: una visita de la mascota.
+    SimVisit(notchi_core::visit::Moment),
     /// La copia de la pantalla del cristal tiene píxeles nuevos (o se paró)
     /// (D113).
     Backdrop,

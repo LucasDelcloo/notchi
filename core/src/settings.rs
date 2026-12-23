@@ -70,6 +70,19 @@ pub enum MonitorChoice {
 /// El idioma de la interfaz (D147); vive en `i18n`.
 pub use crate::i18n::Lang as Language;
 
+/// Cuánto se deja ver la mascota mientras se usa el PC.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MascotMood {
+    /// Solo en reposo, como siempre.
+    #[default]
+    Quiet,
+    /// Viene un momento cuando pasa algo suyo: beber, acabar una
+    /// concentración, poca batería.
+    Normal,
+    /// También con la música.
+    Playful,
+}
+
 /// Cuándo se abre el notch al pasar el puntero (spec de ajustes, 5.4).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HoverOpen {
@@ -503,6 +516,8 @@ pub struct Settings {
     /// Segundos sin entrada hasta la mascota (`MASCOT_AFTER_OPTIONS`).
     #[serde(deserialize_with = "or_u32::<_, 90>")]
     pub mascot_after_s: u32,
+    #[serde(deserialize_with = "lenient")]
+    pub mascot_mood: MascotMood,
     /// Pedir letras a LRCLIB (la única conexión de la app).
     #[serde(deserialize_with = "or_bool::<_, true>")]
     pub lyrics_online: bool,
@@ -564,6 +579,7 @@ impl Default for Settings {
             lift_on_hover: true,
             right_click: RightClick::Minimal,
             mascot_after_s: 90,
+            mascot_mood: MascotMood::Quiet,
             lyrics_online: true,
             equalizer: true,
             video_thumb: true,

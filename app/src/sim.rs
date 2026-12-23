@@ -59,6 +59,13 @@ pub fn parse(json: &str) -> Option<AppEvent> {
     if v.get("ask_autostart").is_some() {
         return Some(AppEvent::SimAskAutostart);
     }
+    if let Some(m) = v.get("visit").and_then(Value::as_str) {
+        let moments = notchi_core::visit::Moment::ALL;
+        return moments
+            .into_iter()
+            .find(|k| format!("{k:?}").eq_ignore_ascii_case(m))
+            .map(AppEvent::SimVisit);
+    }
     if v.get("resume").is_some() {
         return Some(AppEvent::Resumed);
     }
@@ -148,6 +155,7 @@ pub fn kind(ev: &AppEvent) -> &'static str {
         AppEvent::Brightness(_) => "brightness",
         AppEvent::Resumed => "resume",
         AppEvent::SimAskAutostart => "ask_autostart",
+        AppEvent::SimVisit(_) => "visit",
         AppEvent::SimSettings(_) => "settings",
         AppEvent::Device(_) => "device",
         AppEvent::Media(_) => "media",

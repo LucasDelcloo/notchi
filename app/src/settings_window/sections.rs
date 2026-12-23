@@ -881,6 +881,47 @@ fn mascot(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
             "It doesn't appear while music is playing, in full screen or in minimal mode."
         ),
     );
+    if s.mascot {
+        mascot_visits(ui, ctl, p, s);
+    }
+}
+
+/// Si la mascota viene también mientras se usa el PC; al elegirlo, saluda.
+fn mascot_visits(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
+    use notchi_core::settings::MascotMood;
+    let rows = p.card(ui, ctl, &[RowKind::TwoLine]);
+    let slot = row(
+        ui,
+        rows[0],
+        None,
+        t!("Carácter", "Character"),
+        Some(match s.mascot_mood {
+            MascotMood::Quiet => t!("Solo sale cuando no usa el PC", "Only appears when you're away"),
+            MascotMood::Normal => t!(
+                "Viene al beber, al acabar o con poca batería",
+                "Drops by for water, focus and battery"
+            ),
+            MascotMood::Playful => t!("Viene también con la música", "Also drops by when music starts"),
+        }),
+        SEGMENTED_W,
+        ctl.c(),
+    );
+    const MOODS: [MascotMood; 3] = [MascotMood::Quiet, MascotMood::Normal, MascotMood::Playful];
+    let at = MOODS.iter().position(|v| *v == s.mascot_mood).unwrap_or(0);
+    let labels = [t!("Tranquila", "Quiet"), t!("Normal", "Normal"), t!("Juguetona", "Playful")];
+    if let Some(i) = segmented(ui, ctl, wid("set.mascot.mood"), slot, &labels, at) {
+        s.mascot_mood = MOODS[i];
+    }
+    if s.mascot_mood != MascotMood::Quiet {
+        p.note(
+            ui,
+            ctl,
+            t!(
+                "Haga clic en la mascota para acariciarla. Viene también en minimalista.",
+                "Click the mascot to pet it. It drops by in minimal mode too."
+            ),
+        );
+    }
 }
 
 fn music(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {

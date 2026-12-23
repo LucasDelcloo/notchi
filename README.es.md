@@ -103,7 +103,7 @@ Cinco estilos, del negro liso al cristal líquido, y uno más que sigue el fondo
 | **Páginas** | Encender o apagar cada página y cambiar su orden · guardar el historial del portapapeles al cerrar |
 | **Avisos y HUD** | Cargador, auriculares e Internet · volumen, brillo, Bloq Mayús e idioma del teclado |
 | **Dispositivos** | Leer las baterías inalámbricas · enseñarlas en la barra · aviso de batería baja y su umbral |
-| **Mascota** | Si sale Bolitas, y al cabo de cuánto |
+| **Mascota** | Si sale Bolitas, y al cabo de cuánto · si además viene cuando pasa algo |
 | **Música y vídeo** | Letras sincronizadas · ecualizador y miniatura del vídeo en el notch cerrado |
 | **Pomodoro** | Preajustes o sus propias duraciones y nombres · qué empieza solo · sonido |
 | **Agua** | Objetivo diario y tamaño del trago · recordatorios: desde, hasta y cada cuánto |

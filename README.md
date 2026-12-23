@@ -103,7 +103,7 @@ Five styles, from solid black to liquid glass, plus one that follows Rusty Files
 | **Pages** | Turn each page on or off and change their order · keep the clipboard history after closing |
 | **Notifications and HUD** | Charger, headphones and Internet · volume, brightness, Caps Lock and keyboard language |
 | **Devices** | Read wireless batteries · show them in the bar · low battery alert and its threshold |
-| **Mascot** | Whether Bolitas appears, and after how long |
+| **Mascot** | Whether Bolitas appears, and after how long · whether it also drops by when something happens |
 | **Music & video** | Synced lyrics · equalizer and video thumbnail on the closed notch |
 | **Pomodoro** | Presets or your own lengths and names · what starts on its own · sound |
 | **Water** | Daily goal and sip size · reminders: from, until and how often |

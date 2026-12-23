@@ -19,6 +19,14 @@ pub const GLANCE_RAMP_S: f64 = 0.12;
 pub const GREET_S: f64 = 0.9;
 /// Lo que tardan los ojos en cerrarse al dormirse.
 pub const DOZE_S: f64 = 0.4;
+/// El bostezo de antes de dormirse.
+pub const YAWN_S: f64 = 1.8;
+/// Recién dormida, se asusta: los ojos muy abiertos antes de saludar.
+const STARTLE_S: f64 = 0.45;
+const JUST_ASLEEP_S: f64 = 30.0;
+/// Tras tanto reposo, la vuelta se celebra: el saludo dura más y da saltos.
+const LONG_AWAY_S: f64 = 600.0;
+const JOY_S: f64 = 1.6;
 
 /// Lo que impide entrar en reposo.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -43,6 +51,26 @@ pub fn rest_wait(idle_s: f64, after_s: f64) -> f64 {
     (after_s - idle_s).max(0.0)
 }
 
+/// Cuánto aguanta despierta a la hora `hour`: de noche, la mitad.
+pub fn sleep_after_at(secs: f64, hour: u8) -> f64 {
+    if (6..22).contains(&hour) {
+        secs
+    } else {
+        secs / 2.0
+    }
+}
+
+/// Lo que se ve junto a la cara.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Extra {
+    Drop,
+    Star,
+    Sweat,
+    Bolt,
+    Note,
+    Heart,
+}
+
 /// Cómo está la mascota en un instante.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
@@ -56,6 +84,62 @@ pub struct Pose {
     pub smile: f32,
     /// Opacidad de los mofletes.
     pub cheeks: f32,
+    /// Hacia dónde miran, de arriba (-1) a abajo (1).
+    pub look_y: f32,
+    /// La boca: 0 no se ve, 1 abierta del todo.
+    pub mouth: f32,
+    /// Cuánto se agrandan los ojos (0 a 1): un susto.
+    pub wide: f32,
+    /// Las cejas de preocupación (0 a 1).
+    pub brow: f32,
+    /// Lo que se mueve la cara entera, hacia abajo y a la derecha (dp).
+    pub bob: f32,
+    pub sway: f32,
+    /// Mareada: las vueltas que llevan los ojos en espiral.
+    pub spin: Option<f32>,
+    /// Lo que la acompaña y por dónde va (0 a 1).
+    pub extra: Option<(Extra, f32)>,
+}
+
+impl Pose {
+    /// Despierta, mirando al frente.
+    pub fn awake() -> Self {
+        Self {
+            open: 1.0,
+            look: 0.0,
+            asleep: 0.0,
+            smile: 0.0,
+            cheeks: 0.75,
+            look_y: 0.0,
+            mouth: 0.0,
+            wide: 0.0,
+            brow: 0.0,
+            bob: 0.0,
+            sway: 0.0,
+            spin: None,
+            extra: None,
+        }
+    }
+}
+
+/// Cómo saluda al volver el usuario.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Greeting {
+    Usual,
+    /// Se acababa de dormir.
+    Startled,
+    /// Llevaba mucho esperando.
+    Joyful,
+}
+
+impl Greeting {
+    fn secs(self) -> f64 {
+        match self {
+            Greeting::Usual => GREET_S,
+            Greeting::Startled => STARTLE_S + GREET_S,
+            Greeting::Joyful => JOY_S,
+        }
+    }
 }
 
 /// La mascota desde que entró en reposo.
@@ -64,7 +148,7 @@ pub struct Mascot {
     entered: f64,
     seed: u32,
     sleep_after: f64,
-    greet_at: Option<f64>,
+    greet_at: Option<(f64, Greeting)>,
 }
 
 impl Mascot {
@@ -86,12 +170,16 @@ impl Mascot {
         self.entered + self.sleep_after
     }
 
+    fn yawn_at(&self) -> f64 {
+        (self.sleep_at() - YAWN_S).max(self.entered)
+    }
+
     /// Los parpadeos hasta dormirse: cuándo empiezan y, si tras él mira a un
     /// lado, hacia dónde (más o menos uno de cada tres).
     pub(crate) fn blinks(&self) -> impl Iterator<Item = (f64, Option<f32>)> + '_ {
         let mut rng = self.seed | 1;
         let mut t = self.entered;
-        let end = self.sleep_at();
+        let end = self.yawn_at();
         std::iter::from_fn(move || {
             t += 4.0 + (xorshift(&mut rng) % 2001) as f64 / 1000.0;
             let r = xorshift(&mut rng);
@@ -102,13 +190,25 @@ impl Mascot {
 
     /// La pose en `now`.
     pub fn pose(&self, now: f64) -> Pose {
-        if self.greet_at.is_some_and(|g| now >= g) {
+        if let Some((g, how)) = self.greet_at.filter(|(g, _)| now >= *g) {
+            let t = now - g;
+            if how == Greeting::Startled && t < STARTLE_S {
+                let wide = 1.0 - (t / STARTLE_S) as f32;
+                return Pose {
+                    wide,
+                    bob: -2.0 * wide,
+                    ..Pose::awake()
+                };
+            }
+            let bob = match how {
+                Greeting::Joyful => -((t / 0.4 * std::f64::consts::PI).sin().abs() * 4.0 * (1.0 - t / JOY_S).max(0.0)) as f32,
+                _ => 0.0,
+            };
             return Pose {
-                open: 1.0,
-                look: 0.0,
-                asleep: 0.0,
                 smile: 1.0,
                 cheeks: 0.9,
+                bob,
+                ..Pose::awake()
             };
         }
         let asleep = smoothstep(((now - self.sleep_at()) / DOZE_S) as f32);
@@ -131,19 +231,27 @@ impl Mascot {
                 }
             }
         }
+        // El bostezo: la boca se abre y se cierra, y los ojos se entornan.
+        let yawn = ((now - self.yawn_at()) / (self.sleep_at() - self.yawn_at()).max(0.01)) as f32;
+        let yawn = if (0.0..1.0).contains(&yawn) {
+            smoothstep((yawn.min(1.0 - yawn)) * 3.0)
+        } else {
+            0.0
+        };
         Pose {
-            open: open.min(1.0 - asleep),
+            open: open.min(1.0 - asleep).min(1.0 - 0.7 * yawn),
             look: look * (1.0 - asleep),
             asleep,
-            smile: 0.0,
+            mouth: yawn,
             cheeks: 0.75 + (0.5 - 0.75) * asleep,
+            ..Pose::awake()
         }
     }
 
     /// Los instantes en que la pose empieza o deja de cambiar.
     fn changes(&self) -> Vec<f64> {
-        if let Some(g) = self.greet_at {
-            return vec![g, g + GREET_S];
+        if let Some((g, how)) = self.greet_at {
+            return vec![g, g + STARTLE_S.min(how.secs()), g + how.secs()];
         }
         let mut v = Vec::new();
         for (b, glance) in self.blinks() {
@@ -153,7 +261,7 @@ impl Mascot {
                 v.extend([g + GLANCE_RAMP_S, g + GLANCE_S - GLANCE_RAMP_S, g + GLANCE_S]);
             }
         }
-        v.extend([self.sleep_at(), self.sleep_at() + DOZE_S]);
+        v.extend([self.yawn_at(), self.sleep_at(), self.sleep_at() + DOZE_S]);
         v
     }
 
@@ -166,10 +274,14 @@ impl Mascot {
     /// Si en `now` la pose se está moviendo (hay que pedir frames): un
     /// parpadeo, las pupilas yendo o volviendo, los ojos cerrándose.
     pub fn animating(&self, now: f64) -> bool {
-        if self.greet_at.is_some() {
-            return false;
+        if let Some((g, how)) = self.greet_at {
+            return match how {
+                Greeting::Usual => false,
+                Greeting::Startled => now < g + STARTLE_S,
+                Greeting::Joyful => now < g + JOY_S,
+            };
         }
-        let dozing = (self.sleep_at()..self.sleep_at() + DOZE_S).contains(&now);
+        let dozing = (self.yawn_at()..self.sleep_at() + DOZE_S).contains(&now);
         dozing
             || self.blinks().take_while(|(b, _)| *b <= now).any(|(b, glance)| {
                 let g = b + BLINK_S;
@@ -179,14 +291,27 @@ impl Mascot {
             })
     }
 
-    /// Volvió el usuario: saluda.
+    /// Volvió el usuario: saluda, según lo que la pille haciendo.
     pub fn greet(&mut self, now: f64) {
-        self.greet_at = Some(now);
+        let asleep = now - self.sleep_at();
+        let how = if now - self.entered >= LONG_AWAY_S {
+            Greeting::Joyful
+        } else if (0.0..JUST_ASLEEP_S).contains(&asleep) {
+            Greeting::Startled
+        } else {
+            Greeting::Usual
+        };
+        self.greet_at = Some((now, how));
+    }
+
+    /// Ya saluda (o terminó de hacerlo).
+    pub fn greeting(&self) -> bool {
+        self.greet_at.is_some()
     }
 
     /// El saludo terminó.
     pub fn greeting_done(&self, now: f64) -> bool {
-        self.greet_at.is_some_and(|g| now >= g + GREET_S)
+        self.greet_at.is_some_and(|(g, how)| now >= g + how.secs())
     }
 }
 
@@ -252,13 +377,46 @@ mod tests {
     #[test]
     fn greeting_smiles_then_ends() {
         let mut m = Mascot::new(0.0, 5, SLEEP_AFTER_S);
-        m.greet(70.0);
-        let p = m.pose(70.1);
+        m.greet(120.0);
+        let p = m.pose(120.1);
         assert_eq!((p.smile, p.asleep, p.open), (1.0, 0.0, 1.0));
         assert!((p.cheeks - 0.9).abs() < 1e-6);
-        assert!(!m.greeting_done(70.0 + GREET_S - 0.01));
-        assert!(m.greeting_done(70.0 + GREET_S));
-        assert_eq!(m.next_change(70.1), Some(70.0 + GREET_S));
+        assert!(!m.greeting_done(120.0 + GREET_S - 0.01));
+        assert!(m.greeting_done(120.0 + GREET_S));
+        assert_eq!(m.next_change(120.5), Some(120.0 + GREET_S));
+        assert!(!m.animating(120.1), "quieta mientras sonríe");
+    }
+
+    #[test]
+    fn yawns_before_falling_asleep() {
+        let m = Mascot::new(0.0, 3, SLEEP_AFTER_S);
+        let mid = m.pose(SLEEP_AFTER_S - YAWN_S / 2.0);
+        assert!(mid.mouth > 0.9 && mid.open < 0.4, "{mid:?}");
+        assert!(m.animating(SLEEP_AFTER_S - 1.0));
+        assert_eq!(m.pose(SLEEP_AFTER_S - YAWN_S - 0.5).mouth, 0.0);
+        assert_eq!(m.pose(SLEEP_AFTER_S + 5.0).mouth, 0.0);
+    }
+
+    #[test]
+    fn startled_when_just_asleep_and_joyful_after_long() {
+        let mut m = Mascot::new(0.0, 5, SLEEP_AFTER_S);
+        m.greet(65.0);
+        let p = m.pose(65.05);
+        assert!(p.wide > 0.8 && p.smile == 0.0 && m.greeting(), "{p:?}");
+        assert_eq!(m.pose(65.0 + STARTLE_S + 0.1).smile, 1.0);
+        assert!(m.greeting_done(65.0 + STARTLE_S + GREET_S));
+        let mut m = Mascot::new(0.0, 5, SLEEP_AFTER_S);
+        m.greet(LONG_AWAY_S);
+        assert!(m.pose(LONG_AWAY_S + 0.2).bob < -3.0 && m.animating(LONG_AWAY_S + 0.2));
+        assert!(m.greeting_done(LONG_AWAY_S + JOY_S) && !m.animating(LONG_AWAY_S + JOY_S));
+    }
+
+    #[test]
+    fn sleepier_at_night() {
+        assert_eq!(sleep_after_at(60.0, 14), 60.0);
+        assert_eq!(sleep_after_at(60.0, 23), 30.0);
+        assert_eq!(sleep_after_at(60.0, 5), 30.0);
+        assert_eq!(sleep_after_at(60.0, 6), 60.0);
     }
 
     #[test]
