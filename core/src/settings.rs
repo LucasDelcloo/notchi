@@ -93,6 +93,27 @@ impl HoverOpen {
     }
 }
 
+/// Cuánto tarda en cerrarse el notch al irse el puntero (#3).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HoverClose {
+    Fast,
+    #[default]
+    Normal,
+    Slow,
+}
+
+impl HoverClose {
+    /// Lo que espera fuera el puntero antes de cerrarlo. Ni el rápido es
+    /// cero: salirse un instante del borde no debe cerrarlo.
+    pub fn close_delay_s(self) -> f64 {
+        match self {
+            HoverClose::Fast => 0.10,
+            HoverClose::Normal => crate::hover::CLOSE_DELAY_S,
+            HoverClose::Slow => 0.80,
+        }
+    }
+}
+
 /// Qué hace el clic derecho sobre el notch (D135).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RightClick {
@@ -494,6 +515,9 @@ pub struct Settings {
     pub huds: HudToggles,
     #[serde(deserialize_with = "lenient")]
     pub hover: HoverOpen,
+    /// Cuánto tarda en cerrarse al irse el puntero (#3).
+    #[serde(deserialize_with = "lenient")]
+    pub hover_close: HoverClose,
     /// El notch cerrado se eleva un poco bajo el puntero (A4).
     #[serde(deserialize_with = "or_bool::<_, true>")]
     pub lift_on_hover: bool,
@@ -561,6 +585,7 @@ impl Default for Settings {
             notices: NoticeToggles::default(),
             huds: HudToggles::default(),
             hover: HoverOpen::Normal,
+            hover_close: HoverClose::Normal,
             lift_on_hover: true,
             right_click: RightClick::Minimal,
             mascot_after_s: 90,
@@ -1028,6 +1053,17 @@ b	c"
         assert_eq!(HoverOpen::Slow.open_delay_s(), Some(0.30));
         assert_eq!(HoverOpen::ClickOnly.open_delay_s(), None);
         assert_eq!(Settings::default().hover, HoverOpen::Normal);
+    }
+
+    #[test]
+    fn the_close_delay_stays_as_it_was_and_reads_leniently() {
+        assert_eq!(Settings::default().hover_close, HoverClose::Normal);
+        assert_eq!(HoverClose::Normal.close_delay_s(), 0.35);
+        assert!(HoverClose::Fast.close_delay_s() < 0.35 && HoverClose::Slow.close_delay_s() > 0.35);
+        let s: Settings = serde_json::from_str(r#"{"hover_close":"Fast"}"#).unwrap();
+        assert_eq!(s.hover_close, HoverClose::Fast);
+        let s: Settings = serde_json::from_str(r#"{"hover_close":"Instant"}"#).unwrap();
+        assert_eq!(s.hover_close, HoverClose::Normal);
     }
 
     #[test]

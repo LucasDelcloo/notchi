@@ -18,7 +18,8 @@ use crate::window::Display;
 use notchi_core::geom::{Color, Rect};
 use notchi_core::pomodoro::{phase_name, Phase, Preset};
 use notchi_core::settings::{
-    choose_monitor, DateFormat, HoverOpen, MonitorChoice, RightClick, Settings, Style, TimeFormat, MASCOT_AFTER_OPTIONS, PHASE_NAME_MAX,
+    choose_monitor, DateFormat, HoverClose, HoverOpen, MonitorChoice, RightClick, Settings, Style, TimeFormat, MASCOT_AFTER_OPTIONS,
+    PHASE_NAME_MAX,
 };
 use notchi_core::settings_layout::{fit_monitors, lay_out, water_hour_ranges, CardSpec, RowKind, CARD_GAP, PAD};
 
@@ -181,7 +182,7 @@ fn general(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
         &mut s.autostart,
     );
 
-    let rows = p.card(ui, ctl, &[RowKind::TwoLine, RowKind::TwoLine]);
+    let rows = p.card(ui, ctl, &[RowKind::TwoLine; 3]);
     let slot = row(
         ui,
         rows[0],
@@ -203,10 +204,31 @@ fn general(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
     ) {
         s.hover = HOVER[i];
     }
+    let slot = row(
+        ui,
+        rows[1],
+        None,
+        t!("Cerrar el notch", "Close the notch"),
+        Some(t!("Al irse el puntero", "When the pointer leaves it")),
+        SEGMENTED_W,
+        ctl.c(),
+    );
+    const CLOSE: [HoverClose; 3] = [HoverClose::Fast, HoverClose::Normal, HoverClose::Slow];
+    let at = CLOSE.iter().position(|h| *h == s.hover_close).unwrap_or(1);
+    if let Some(i) = segmented(
+        ui,
+        ctl,
+        wid("set.hover_close"),
+        slot,
+        &[t!("Rápido", "Fast"), "Normal", t!("Lento", "Slow")],
+        at,
+    ) {
+        s.hover_close = CLOSE[i];
+    }
     switch_row(
         ui,
         ctl,
-        rows[1],
+        rows[2],
         "set.lift",
         None,
         t!("Elevar al pasar", "Lift on hover"),

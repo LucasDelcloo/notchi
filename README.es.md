@@ -97,7 +97,7 @@ Cinco estilos, del negro liso al cristal líquido, y uno más que sigue el fondo
 
 | Sección | Qué se cambia |
 | --- | --- |
-| **General** | Iniciar con Windows · abrir al llegar el puntero (rápido, normal, lento) o con un clic · elevar al pasar · qué hace el clic derecho · idioma |
+| **General** | Iniciar con Windows · abrir al llegar el puntero (rápido, normal, lento) o con un clic · cuánto tarda en cerrarse · elevar al pasar · qué hace el clic derecho · idioma |
 | **Pantalla** | En qué pantalla sale, o seguir a la principal · su tamaño |
 | **Apariencia** | El estilo y, en los de cristal, su desenfoque, transparencia, borde, color y sombra · minimalista · formato de fecha y hora · ocultar en capturas, al compartir pantalla y en pantalla completa |
 | **Páginas** | Encender o apagar cada página y cambiar su orden · guardar el historial del portapapeles al cerrar |

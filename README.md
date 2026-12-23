@@ -97,7 +97,7 @@ Five styles, from solid black to liquid glass, plus one that follows Rusty Files
 
 | Section | What you can change |
 | --- | --- |
-| **General** | Start with Windows · open on hover (fast, normal, slow) or on click · lift on hover · what a right-click does · language |
+| **General** | Start with Windows · open on hover (fast, normal, slow) or on click · how soon it closes · lift on hover · what a right-click does · language |
 | **Display** | Which display shows the notch, or follow the main one · its size |
 | **Appearance** | Style, and for the glass ones their blur, transparency, edge, colour and shadow · minimal · date and time format · hide in screenshots, screen sharing and full screen |
 | **Pages** | Turn each page on or off and change their order · keep the clipboard history after closing |

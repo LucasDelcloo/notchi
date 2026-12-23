@@ -691,6 +691,7 @@ impl App {
             SetTimer(self.hwnd, TIMER_SERVICES, SERVICES_DELAY_MS, None);
         }
         self.hover.set_open_delay(self.st.settings.hover.open_delay_s());
+        self.hover.set_close_delay(self.st.settings.hover_close.close_delay_s());
         self.try_add_tray();
         // `notchi.exe --settings` sin otra instancia: arranca y abre Ajustes
         // (con otra, la orden va a esa; D141).
@@ -3184,6 +3185,7 @@ impl App {
             state::apply_media(&mut self.st, None);
         }
         self.hover.set_open_delay(new.hover.open_delay_s());
+        self.hover.set_close_delay(new.hover_close.close_delay_s());
         if !self.rest_env {
             self.rest_after = new.mascot_after_s as f64;
         }

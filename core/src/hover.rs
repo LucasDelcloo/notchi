@@ -6,7 +6,7 @@
 
 /// Lo que tiene que pasar antes de abrir, con el puntero dentro (segundos).
 pub const OPEN_DELAY_S: f64 = 0.12;
-/// Lo que tiene que pasar fuera antes de cerrar (segundos).
+/// Lo que tiene que pasar fuera antes de cerrar, de serie (segundos).
 pub const CLOSE_DELAY_S: f64 = 0.35;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,7 +23,7 @@ enum State {
     Arming { since: f64 },
     /// Abierto, puntero dentro.
     Open,
-    /// Abierto, puntero fuera desde `since`: cerrar en `since + CLOSE_DELAY_S`.
+    /// Abierto, puntero fuera desde `since`: cerrar en `since + close_delay`.
     Leaving { since: f64 },
 }
 
@@ -33,6 +33,8 @@ pub struct HoverFsm {
     /// Lo que espera el puntero dentro antes de abrir; `None`: solo con
     /// clic (ajuste "Open the notch", D105).
     open_delay: Option<f64>,
+    /// Lo que espera el puntero fuera antes de cerrar (ajuste "Close the notch").
+    close_delay: f64,
 }
 
 impl Default for HoverFsm {
@@ -46,6 +48,7 @@ impl HoverFsm {
         Self {
             state: State::Idle,
             open_delay: Some(OPEN_DELAY_S),
+            close_delay: CLOSE_DELAY_S,
         }
     }
 
@@ -55,6 +58,11 @@ impl HoverFsm {
         if delay.is_none() && matches!(self.state, State::Arming { .. }) {
             self.state = State::Idle;
         }
+    }
+
+    /// Cambia el retardo de cierre.
+    pub fn set_close_delay(&mut self, delay: f64) {
+        self.close_delay = delay;
     }
 
     /// El puntero está sobre el notch en `now`.
@@ -84,7 +92,7 @@ impl HoverFsm {
     pub fn next_deadline(&self) -> Option<f64> {
         match self.state {
             State::Arming { since } => Some(since + self.open_delay.unwrap_or(OPEN_DELAY_S)),
-            State::Leaving { since } => Some(since + CLOSE_DELAY_S),
+            State::Leaving { since } => Some(since + self.close_delay),
             State::Idle | State::Open => None,
         }
     }
@@ -96,7 +104,7 @@ impl HoverFsm {
                 self.state = State::Open;
                 Some(HoverEvent::Open)
             }
-            State::Leaving { since } if now + 1e-9 >= since + CLOSE_DELAY_S => {
+            State::Leaving { since } if now + 1e-9 >= since + self.close_delay => {
                 self.state = State::Idle;
                 Some(HoverEvent::Close)
             }
@@ -161,6 +169,19 @@ mod tests {
         assert_eq!(h.next_deadline(), Some(1.35));
         assert_eq!(h.tick(1.35), Some(HoverEvent::Close));
         assert!(!h.is_open());
+    }
+
+    #[test]
+    fn the_close_delay_can_change() {
+        for delay in [0.1, 0.8] {
+            let mut h = HoverFsm::new();
+            h.set_close_delay(delay);
+            h.open_now();
+            h.pointer_outside(1.0);
+            assert_eq!(h.next_deadline(), Some(1.0 + delay));
+            assert_eq!(h.tick(1.0 + delay - 0.01), None);
+            assert_eq!(h.tick(1.0 + delay), Some(HoverEvent::Close));
+        }
     }
 
     #[test]
