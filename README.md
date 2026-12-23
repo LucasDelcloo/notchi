@@ -17,7 +17,7 @@ Your music, timers, tasks, files and batteries, one glance away at the top of th
 
 <p align="center"><img src=".github/readme/notchi-en.webp" width="780" alt="The notch opens from the clock and goes through music, Pomodoro, water, shelf and tasks, closes, and shows that the headphones connected"></p>
 
-Closed, it is a small clock with your battery. Move the pointer onto it and it opens; turn the wheel to change page. When something happens, like plugging in the charger, it tells you for a moment and goes back to being a clock.
+Closed, it is a small clock with your battery. Move the pointer onto it and it opens; turn the wheel, or swipe sideways with two fingers on a touchpad, to change page. When something happens, like plugging in the charger, it tells you for a moment and goes back to being a clock.
 
 - **Light.** One program of about 2 MB, written in Rust, with no browser engine inside. With the notch closed and nothing moving it uses 0 % CPU and about 10 MB of memory.
 - **Private.** Nothing leaves your PC except lyrics lookups, and only when you open the lyrics.

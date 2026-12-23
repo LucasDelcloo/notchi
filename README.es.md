@@ -17,7 +17,7 @@ Su música, sus tiempos, sus tareas, sus archivos y sus baterías, a un vistazo 
 
 <p align="center"><img src=".github/readme/notchi-es.webp" width="780" alt="El notch se abre desde el reloj, pasa por la música, el Pomodoro, el agua, el estante y las tareas, se cierra y avisa de que se conectaron los auriculares"></p>
 
-Cerrado es un reloj pequeño con la batería. Al llevar el puntero encima se abre, y la rueda cambia de página. Cuando pasa algo, como enchufar el cargador, lo cuenta un momento y vuelve a ser un reloj.
+Cerrado es un reloj pequeño con la batería. Al llevar el puntero encima se abre, y la rueda, o dos dedos a los lados en el panel táctil, cambia de página. Cuando pasa algo, como enchufar el cargador, lo cuenta un momento y vuelve a ser un reloj.
 
 - **Ligero.** Un solo programa de unos 2 MB, escrito en Rust y sin motor web dentro. Con el notch cerrado y nada moviéndose gasta 0 % de CPU y unos 10 MB de memoria.
 - **Privado.** Nada sale de su PC salvo la búsqueda de letras, y solo cuando abre las letras.

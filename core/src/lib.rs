@@ -37,6 +37,7 @@ pub mod shell_app;
 pub mod spring;
 pub mod store;
 pub mod svgpath;
+pub mod swipe;
 pub mod sysnews;
 pub mod textedit;
 pub mod timeline;

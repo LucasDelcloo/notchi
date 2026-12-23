@@ -32,6 +32,7 @@ use notchi_core::mascot::{can_rest, rest_wait, Mascot, RestBlockers, SLEEP_AFTER
 use notchi_core::settings::{needs, next_monitor, RightClick, Settings};
 use notchi_core::shelf::PathInfo;
 use notchi_core::store::{load_json, save_json_atomic, LoadOutcome, Store};
+use notchi_core::swipe::Swipe;
 use notchi_core::sysnews::{quiet, ChargerWatch, NetNews, NetWatch, BRIGHTNESS_QUIET_S, RESUME_QUIET_S};
 use notchi_core::timeline::Timeline;
 use notchi_core::water::{self, ReminderQueue, WaterEntry};
@@ -475,6 +476,8 @@ pub struct App {
     wheel_acc: f32,
     wheel_t: f64,
     page_switch_t: f64,
+    /// Los dos dedos a los lados en el panel táctil.
+    swipe: Swipe,
     /// Contenido del modo anterior, desapareciendo mientras el contorno cambia:
     /// (modo, instante de inicio, su geometría, la opacidad desde la que se funde).
     outgoing: Option<(Mode, f64, Geom, f32)>,
@@ -626,6 +629,7 @@ impl App {
             wheel_acc: 0.0,
             wheel_t: 0.0,
             page_switch_t: 0.0,
+            swipe: Swipe::default(),
             outgoing: None,
             left_at: f64::NEG_INFINITY,
             tray: None,
@@ -1128,6 +1132,20 @@ impl App {
                 let delta = ((wp.0 >> 16) & 0xffff) as u16 as i16 as f32 / WHEEL_DELTA as f32;
                 self.input.wheel += delta;
                 self.request_frame();
+                Some(LRESULT(0))
+            }
+            // Dos dedos a los lados (o la rueda que se inclina): la página
+            // siguiente o la anterior, una por gesto.
+            WM_MOUSEHWHEEL => {
+                let delta = ((wp.0 >> 16) & 0xffff) as u16 as i16 as f32 / WHEEL_DELTA as f32;
+                let now = clock::mono();
+                if let (Some(p), Some(forward)) = (wheel_page(&self.mode), self.swipe.step(delta, now)) {
+                    let toggles = self.st.settings.pages;
+                    self.set_page(if forward { p.next_on(&toggles) } else { p.prev_on(&toggles) });
+                    // Lo que el gesto se tuerza hacia arriba o abajo no pasa otra.
+                    self.page_switch_t = now;
+                    self.request_frame();
+                }
                 Some(LRESULT(0))
             }
             WM_SETCURSOR => {
