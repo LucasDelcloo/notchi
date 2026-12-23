@@ -3,6 +3,7 @@
 pub mod activity;
 pub mod addon;
 pub mod alerts;
+pub mod chime;
 pub mod cliphist;
 pub mod datetime;
 pub mod devices;

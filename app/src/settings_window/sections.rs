@@ -793,6 +793,7 @@ fn notices(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
         None,
         &mut n.network,
     );
+    alert_sound(ui, ctl, p, s);
     p.header(ui, ctl, "HUD");
     let rows = p.card(ui, ctl, &[RowKind::Plain; 4]);
     let h = &mut s.huds;
@@ -844,6 +845,33 @@ fn notices(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
             "With Caps Lock and Keyboard language off, Notchi stops watching the keyboard."
         ),
     );
+}
+
+/// Con qué suenan los avisos; al elegir uno, se oye.
+fn alert_sound(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
+    use notchi_core::settings::AlertSound;
+    let rows = p.card(ui, ctl, &[RowKind::TwoLine]);
+    let slot = row(
+        ui,
+        rows[0],
+        Some((Icon::Bell, Color::hex(0xFF9F0A))),
+        t!("Sonido de los avisos", "Alert sound"),
+        Some(t!("Pomodoro, tareas y agua", "Pomodoro, tasks and water")),
+        SEGMENTED_W,
+        ctl.c(),
+    );
+    const SOUNDS: [AlertSound; 3] = [AlertSound::Notchi, AlertSound::Windows, AlertSound::Off];
+    let at = SOUNDS.iter().position(|v| *v == s.alert_sound).unwrap_or(0);
+    if let Some(i) = segmented(
+        ui,
+        ctl,
+        wid("set.alert_sound"),
+        slot,
+        &["Notchi", "Windows", t!("Ninguno", "None")],
+        at,
+    ) {
+        s.alert_sound = SOUNDS[i];
+    }
 }
 
 fn mascot(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {

@@ -290,6 +290,17 @@ impl Default for DeviceSettings {
     }
 }
 
+/// Cómo suenan los avisos (Pomodoro, tareas, agua).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AlertSound {
+    /// Los de Notchi, uno para cada cosa.
+    #[default]
+    Notchi,
+    /// El recordatorio de Windows.
+    Windows,
+    Off,
+}
+
 /// Los avisos del sistema encendidos.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -491,6 +502,8 @@ pub struct Settings {
     #[serde(deserialize_with = "lenient")]
     pub notices: NoticeToggles,
     #[serde(deserialize_with = "lenient")]
+    pub alert_sound: AlertSound,
+    #[serde(deserialize_with = "lenient")]
     pub huds: HudToggles,
     #[serde(deserialize_with = "lenient")]
     pub hover: HoverOpen,
@@ -559,6 +572,7 @@ impl Default for Settings {
             autostart_asked: false,
             pages: PageToggles::default(),
             notices: NoticeToggles::default(),
+            alert_sound: AlertSound::Notchi,
             huds: HudToggles::default(),
             hover: HoverOpen::Normal,
             lift_on_hover: true,
@@ -900,6 +914,19 @@ b	c"
         // Ya en la v4 manda lo guardado, aunque sea con el cristal.
         let v4: Settings = serde_json::from_str(r#"{"settings_version":4,"style":"Frost","hide_in_capture":false}"#).unwrap();
         assert!(!v4.sanitized().hide_in_capture);
+    }
+
+    #[test]
+    fn an_unknown_alert_sound_is_notchis() {
+        for (text, want) in [
+            (r#"{}"#, AlertSound::Notchi),
+            (r#"{"alert_sound":"Trumpet"}"#, AlertSound::Notchi),
+            (r#"{"alert_sound":"Windows"}"#, AlertSound::Windows),
+            (r#"{"alert_sound":"Off"}"#, AlertSound::Off),
+        ] {
+            let s: Settings = serde_json::from_str(text).unwrap();
+            assert_eq!(s.alert_sound, want, "{text}");
+        }
     }
 
     #[test]

@@ -21,6 +21,7 @@ use crate::window::{self, FrameClock, FrameTick, MonitorInfo};
 use crate::{autostart, dragdrop, paths, shell, sim};
 use notchi_core::activity::{arrive, HudTag, Incoming, Showing, Verdict};
 use notchi_core::alerts::{next_alert, Alert, TaskAlerts};
+use notchi_core::chime::Chime;
 use notchi_core::datetime::Date;
 use notchi_core::datetime::LocalDateTime;
 use notchi_core::equalizer;
@@ -3235,6 +3236,10 @@ impl App {
         if e.scale_changed {
             self.set_dpi(self.monitor.dpi);
         }
+        if old.alert_sound != new.alert_sound {
+            // Se oye lo que se acaba de elegir.
+            services::sound::play(Chime::FocusDone, new.alert_sound);
+        }
         if old.autostart != new.autostart {
             self.st.cmd(Command::SetAutostart(new.autostart));
         }
@@ -3425,8 +3430,8 @@ impl App {
         self.peek = Some(kind);
         self.peek_held = false;
         self.peek_until = clock::mono() + secs;
-        if sound {
-            services::sound::chime();
+        if let Some(chime) = self.peek.as_ref().and_then(peek_chime).filter(|_| sound) {
+            services::sound::play(chime, self.st.settings.alert_sound);
         }
         unsafe {
             SetTimer(self.hwnd, TIMER_PEEK, (secs * 1000.0) as u32, None);
@@ -3544,7 +3549,12 @@ impl App {
     /// en la página Pomodoro (D47).
     fn pomodoro_alert(&mut self) {
         if self.st.settings.pomodoro.sound {
-            services::sound::chime();
+            // La fase ya es la siguiente.
+            let chime = match self.st.pomodoro.phase {
+                notchi_core::pomodoro::Phase::Focus => Chime::BreakDone,
+                _ => Chime::FocusDone,
+            };
+            services::sound::play(chime, self.st.settings.alert_sound);
         }
         // Abierto, el usuario ya lo está mirando: solo suena.
         if !self.expanded && self.st.settings.pomodoro.open_on_end {
@@ -4089,6 +4099,15 @@ fn system_log_name(kind: &PeekKind) -> &'static str {
 /// Si el aviso es un recordatorio (agua o "Time's up"), con botones y cola.
 fn is_reminder(kind: &PeekKind) -> bool {
     matches!(kind, PeekKind::Water | PeekKind::Task(_) | PeekKind::AskAutostart)
+}
+
+/// Con qué suena un aviso, si suena.
+fn peek_chime(kind: &PeekKind) -> Option<Chime> {
+    match kind {
+        PeekKind::Water => Some(Chime::Water),
+        PeekKind::Task(_) => Some(Chime::Task),
+        _ => None,
+    }
 }
 
 /// La página que abre un clic en un aviso fuera de sus botones.
