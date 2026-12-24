@@ -79,7 +79,7 @@ Con **Claude Code**, **Codex**, **Cursor**, **GitHub Copilot** o **Antigravity**
 
 ### Y cuando deja el PC
 
-**Bolitas** ocupa el sitio del reloj: parpadea, mira alrededor, se duerme y saluda al volver. Si prefiere otra compañía, también están **Michi** la gata, **Pixel** el robot y **Buh** el fantasma.
+**Bolitas** ocupa el sitio del reloj: parpadea, mira alrededor, se duerme y saluda al volver. Si prefiere otra compañía, también están **Michi** la gata, **Pixel** el robot y **Buh** el fantasma, en ocho colores y con el nombre que les ponga. Cada ayudante de IA puede tener la suya: un Pixel naranja para Claude Code, uno azul para Antigravity. Sale cuando ese ayudante trabaja, y da sus avisos.
 
 <p align="center"><img src=".github/readme/closed-es.webp" width="830" alt="El notch cerrado con la hora, con Bolitas despierta y con Bolitas dormida"></p>
 
@@ -105,7 +105,7 @@ Cinco estilos, del negro liso al cristal líquido, y uno más que sigue el fondo
 | **Páginas** | Encender o apagar cada página y cambiar su orden · guardar el historial del portapapeles al cerrar |
 | **Avisos y HUD** | Cargador, auriculares e Internet · volumen, brillo, Bloq Mayús e idioma del teclado |
 | **Dispositivos** | Leer las baterías inalámbricas · enseñarlas en la barra · aviso de batería baja y su umbral |
-| **Mascota** | Si sale, y al cabo de cuánto · cuál: Bolitas, una gata, un robot o un fantasma · si además viene cuando pasa algo |
+| **Mascota** | Si sale, y al cabo de cuánto · cuál, su color y su nombre, para todo o para cada ayudante de IA · si además viene cuando pasa algo |
 | **Música y vídeo** | Letras sincronizadas · ecualizador y miniatura del vídeo en el notch cerrado |
 | **Pomodoro** | Preajustes o sus propias duraciones y nombres · qué empieza solo · sonido |
 | **Agua** | Objetivo diario y tamaño del trago · recordatorios: desde, hasta y cada cuánto |

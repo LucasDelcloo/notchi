@@ -59,7 +59,7 @@ pub fn mascots(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
             rows[0],
             "set.mascot.own",
             None,
-            &notchi_core::tf!("Mascota propia para {}", "Its own mascot for {}", h.name()),
+            &notchi_core::tf!("Mascota propia para {}", "Own mascot for {}", h.name()),
             Some(if on {
                 t!(
                     "Sale cuando trabaja, y da sus avisos",
@@ -153,14 +153,18 @@ fn editor(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings, whose: Op
     let hint = KINDS.iter().find(|(k, _)| k == kind).map_or("", |(_, n)| n);
     let key = whose.map_or("set.mascot.name".to_string(), |h| format!("set.mascot.name.{}", h.id()));
     ui.text_field_with(wid(&key), field, name, hint, MASCOT_NAME_MAX, &field_look(ctl));
-    p.note(
-        ui,
-        ctl,
-        t!(
-            "Con nombre, es ella quien da los avisos de los ayudantes de IA.",
-            "With a name, it is the one who brings the notices of your AI helpers."
-        ),
-    );
+    if whose.is_some() {
+        p.note(ui, ctl, t!("Los avisos llevan su nombre.", "The notices carry its name."));
+    } else if s.agent_links.any() {
+        p.note(
+            ui,
+            ctl,
+            t!(
+                "Con nombre, da también los avisos de los ayudantes de IA que no tienen la suya.",
+                "Give it a name, and it also brings the notices of AI helpers without a mascot of their own."
+            ),
+        );
+    }
 }
 
 /// Un punto de color; el de siempre, blanco y azul, porque son varios.
