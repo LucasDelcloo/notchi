@@ -3,6 +3,7 @@
 //! que solo pasa qué clase de paso es y el nombre de la carpeta. Lo que se
 //! escribe, lo que contestan y el código no salen de ese proceso.
 
+use crate::agent_step::tool_act;
 use crate::settings::AgentSettings;
 use crate::todo::lenient;
 use serde::{Deserialize, Serialize};
@@ -87,6 +88,8 @@ struct Hook {
     #[serde(default, deserialize_with = "lenient", rename = "toolCall")]
     tool_call: Option<ToolCall>,
     #[serde(default, deserialize_with = "lenient")]
+    tool_input: Option<Input>,
+    #[serde(default, deserialize_with = "lenient")]
     notification_type: String,
     /// Cómo acabó: Cursor (`status`) y Antigravity.
     #[serde(default, deserialize_with = "lenient")]
@@ -109,6 +112,16 @@ struct Hook {
 struct ToolCall {
     #[serde(default, deserialize_with = "lenient")]
     name: String,
+    #[serde(default, deserialize_with = "lenient")]
+    args: Option<Input>,
+}
+
+/// La orden de la terminal, para saber si lee o compila: se mira aquí y no
+/// sale de este proceso.
+#[derive(Deserialize)]
+struct Input {
+    #[serde(default, deserialize_with = "lenient", alias = "CommandLine")]
+    command: String,
 }
 
 #[derive(Deserialize)]
@@ -129,17 +142,19 @@ impl Signal {
             return None;
         }
         let tool = h.tool_call.as_ref().map_or(h.tool_name.as_str(), |t| &t.name);
+        let input = h.tool_call.as_ref().and_then(|t| t.args.as_ref()).or(h.tool_input.as_ref());
+        let step = || tool_act(tool, input.map_or("", |i| &i.command));
         let act = match h.hook_event_name.as_str() {
             "UserPromptSubmit" | "beforeSubmitPrompt" | "PreInvocation" => Act::Think,
-            "PreToolUse" => tool_act(tool),
+            "PreToolUse" => step()?,
             // Acabó lo que hacía: vuelve a pensar.
             "PostToolBatch" => Act::Think,
             "PostToolUse" if who == "codex" => Act::Think,
             // Los que solo avisan después: lo que acaban de hacer. Si era
             // preguntar, ya le contestaron.
-            "PostToolUse" | "postToolUse" => match tool_act(tool) {
-                Act::Wait => Act::Think,
-                act => act,
+            "PostToolUse" | "postToolUse" => match step() {
+                None | Some(Act::Wait) => Act::Think,
+                Some(act) => act,
             },
             "PermissionRequest" => Act::Wait,
             "Notification" => match h.notification_type.as_str() {
@@ -219,33 +234,6 @@ impl Signal {
     }
 }
 
-fn tool_act(tool: &str) -> Act {
-    // Sin mayúsculas ni guiones: `WebFetch` y `web_fetch` son la misma.
-    let name: String = tool.chars().filter(|c| *c != '_').collect::<String>().to_lowercase();
-    match name.as_str() {
-        "read" | "glob" | "grep" | "ls" | "notebookread" | "readfile" | "view" | "viewfile" | "viewimage" | "listdir" | "grepsearch"
-        | "filesearch" | "semanticsearch" | "codebasesearch" => Act::Read,
-        "edit"
-        | "multiedit"
-        | "write"
-        | "notebookedit"
-        | "applypatch"
-        | "create"
-        | "delete"
-        | "editfile"
-        | "writefile"
-        | "createfile"
-        | "deletefile"
-        | "replacestringinfile"
-        | "multireplacestringinfile"
-        | "inserteditintofile" => Act::Write,
-        "bash" | "powershell" | "monitor" | "shell" | "execcommand" | "runcommand" | "runinterminal" => Act::Run,
-        "webfetch" | "websearch" | "searchweb" | "fetchwebpage" => Act::Web,
-        "askuserquestion" | "exitplanmode" | "askuser" | "askquestion" | "requestuserinput" => Act::Wait,
-        _ => Act::Think,
-    }
-}
-
 /// El nombre que se enseña: `claude` es Claude, `my-bot` es My-bot.
 fn display_name(who: &str) -> String {
     let who = clean(who, WHO_MAX);
@@ -311,7 +299,7 @@ struct Work {
 }
 
 /// De las herramientas de una tanda, la que se ve: la de más.
-fn weight(act: Act) -> u8 {
+pub fn weight(act: Act) -> u8 {
     match act {
         Act::Read => 1,
         Act::Write => 2,
@@ -597,7 +585,12 @@ mod tests {
         assert_eq!(tool("PowerShell"), Act::Run);
         assert_eq!(tool("WebSearch"), Act::Web);
         assert_eq!(tool("AskUserQuestion"), Act::Wait);
-        assert_eq!(tool("mcp__github__list"), Act::Think);
+        assert_eq!(tool("mcp__github__list"), Act::Read);
+        let cat = br#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"cat secret.txt"}}"#;
+        let s = Signal::from_hook("claude", cat).unwrap();
+        assert_eq!(s.act, Act::Read);
+        assert!(!s.encode().contains("secret"), "la orden no sale");
+        assert_eq!(hook(r#"{"hook_event_name":"PreToolUse","tool_name":"TodoWrite"}"#), None, "papeleo");
     }
 
     #[test]
