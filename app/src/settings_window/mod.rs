@@ -682,7 +682,7 @@ impl SettingsWindow {
                 // Un deslizador del cristal que se arrastra: la app lo enseña ya (D133).
                 self.preview = self.ctl.preview.take();
                 // Si el foco del teclado cayó fuera de la vista, el panel baja o sube hasta él.
-                let before = self.scroll;
+                let mut before = self.scroll;
                 if std::mem::take(&mut self.focus_moved) {
                     if let Some(f) = self.ctl.focus_rect {
                         self.going = None;
@@ -702,8 +702,10 @@ impl SettingsWindow {
                         None
                     };
                     self.scroll = next.unwrap_or(to);
-                    if next.is_none() {
-                        self.going = None;
+                    // El paso siguiente, con el temporizador; al llegar, ya.
+                    match next {
+                        Some(at) => before = at,
+                        None => self.going = None,
                     }
                 }
                 self.content_h = content_h;
@@ -718,7 +720,7 @@ impl SettingsWindow {
                     again = true;
                 }
                 out = new;
-                anim = ui.anim_requested();
+                anim = ui.anim_requested() || self.going.is_some();
                 let _ = self.gfx.end();
             }
         }
@@ -742,7 +744,9 @@ impl SettingsWindow {
         }
         if anim {
             unsafe {
-                SetTimer(self.hwnd, TIMER_ANIM, 16, None);
+                // Con 16, Windows da uno de cada dos y se nota al deslizarse.
+                let ms = if self.going.is_some() { 10 } else { 16 };
+                SetTimer(self.hwnd, TIMER_ANIM, ms, None);
             }
         }
         out
