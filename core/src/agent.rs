@@ -4,6 +4,7 @@
 //! escribe, lo que contestan y el código no salen de ese proceso.
 
 use crate::settings::AgentSettings;
+use crate::todo::lenient;
 use serde::{Deserialize, Serialize};
 
 /// Sin noticias durante tanto, se da por terminado sin avisar (se cerró la
@@ -15,6 +16,11 @@ const WHO_MAX: usize = 20;
 const FOLDER_MAX: usize = 40;
 /// Como mucho, tantas sesiones a la vez.
 const SESSIONS: usize = 32;
+/// Y tantos avisos esperando: más ya no se leerían.
+const LATE_MAX: usize = 4;
+/// Con varios a la vez se sigue a uno mientras no pare tanto; si no, la
+/// mascota saltaría de lo de uno a lo de otro.
+const LEAD_S: f64 = 12.0;
 
 /// Lo que hace un ayudante.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -42,43 +48,79 @@ pub struct Signal {
     pub folder: String,
 }
 
-/// De lo que cuenta un ayudante, lo único que se lee.
+/// De lo que cuenta un ayudante, lo único que se lee. Cada uno lo llama a su
+/// manera: `session_id`, `conversation_id` o `conversationId`.
 #[derive(Deserialize)]
 struct Hook {
+    #[serde(alias = "hookEventName")]
     hook_event_name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient")]
     session_id: String,
-    #[serde(default)]
+    /// Antigravity: la de un ayudante de otro, y la de quien lo mandó.
+    #[serde(default, deserialize_with = "lenient", rename = "conversationId")]
+    conversation: String,
+    #[serde(default, deserialize_with = "lenient", rename = "rootConversationId")]
+    root: String,
+    #[serde(default, deserialize_with = "lenient")]
     cwd: String,
-    #[serde(default)]
+    /// Cursor y Antigravity: las carpetas abiertas.
+    #[serde(default, deserialize_with = "lenient", alias = "workspacePaths")]
+    workspace_roots: Vec<String>,
+    #[serde(default, deserialize_with = "lenient")]
     tool_name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient", rename = "toolCall")]
+    tool_call: Option<ToolCall>,
+    #[serde(default, deserialize_with = "lenient")]
     notification_type: String,
-    #[serde(default)]
+    /// Cómo acabó: Cursor (`status`) y Antigravity.
+    #[serde(default, deserialize_with = "lenient")]
+    status: String,
+    #[serde(default, deserialize_with = "lenient", rename = "terminationReason")]
+    ended: String,
+    #[serde(default, deserialize_with = "lenient", rename = "fullyIdle")]
+    idle: Option<bool>,
+    /// Copilot: si seguirá solo después de un error.
+    #[serde(default, deserialize_with = "lenient")]
+    recoverable: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
     background_tasks: Vec<Task>,
     /// Solo lo manda Cursor, que también lanza los hooks de Claude Code.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient")]
     cursor_version: Option<String>,
 }
 
 #[derive(Deserialize)]
+struct ToolCall {
+    #[serde(default, deserialize_with = "lenient")]
+    name: String,
+}
+
+#[derive(Deserialize)]
 struct Task {
-    #[serde(default, rename = "type")]
+    #[serde(default, deserialize_with = "lenient", rename = "type")]
     kind: String,
 }
 
 impl Signal {
-    /// El paso que describe el JSON de un hook de `who` (`claude`, `codex`:
-    /// usan la misma forma). `None` si no hay nada que contar.
+    /// El paso que describe el JSON de un hook de `who`. `None` si no hay
+    /// nada que contar.
     pub fn from_hook(who: &str, json: &[u8]) -> Option<Signal> {
+        // PowerShell, con el que Cursor lanza los suyos, pone una marca delante.
+        let json = json.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(json);
         let h: Hook = serde_json::from_slice(json).ok()?;
         if who == "claude" && h.cursor_version.is_some() {
             // Lo que hace Cursor no lo hizo Claude Code.
             return None;
         }
+        let tool = h.tool_call.as_ref().map_or(h.tool_name.as_str(), |t| &t.name);
         let act = match h.hook_event_name.as_str() {
-            "UserPromptSubmit" | "PostToolUse" => Act::Think,
-            "PreToolUse" => tool_act(&h.tool_name),
+            "UserPromptSubmit" | "beforeSubmitPrompt" | "PreInvocation" => Act::Think,
+            "PreToolUse" => tool_act(tool),
+            // Ya le contestaron: sigue.
+            "PostToolUse" | "postToolUse" => match tool_act(tool) {
+                Act::Wait => Act::Think,
+                act => act,
+            },
             "PermissionRequest" => Act::Wait,
             "Notification" => match h.notification_type.as_str() {
                 "permission_prompt" | "elicitation_dialog" | "elicitation_url_dialog" | "agent_needs_input" => Act::Wait,
@@ -94,16 +136,27 @@ impl Signal {
             {
                 Act::Think
             }
-            "Stop" => Act::Done,
-            "StopFailure" => Act::Fail,
-            "Interrupt" | "SessionEnd" => Act::Gone,
+            // Antigravity: el que acabó es un ayudante del suyo, o quedan
+            // cosas en marcha.
+            "Stop" if (!h.root.is_empty() && h.root != h.conversation) || h.idle == Some(false) => Act::Think,
+            "Stop" | "stop" => match (h.status.as_str(), h.ended.as_str()) {
+                ("error", _) | (_, "ERROR") => Act::Fail,
+                ("aborted", _) | (_, "USER_CANCELED") => Act::Gone,
+                _ => Act::Done,
+            },
+            "ErrorOccurred" if h.recoverable == Some(true) => return None,
+            "StopFailure" | "ErrorOccurred" => Act::Fail,
+            "Interrupt" | "SessionEnd" | "sessionEnd" => Act::Gone,
             _ => return None,
         };
+        let named = |s: &&String| !s.is_empty();
+        let session = [&h.root, &h.conversation, &h.session_id].into_iter().find(named);
+        let folder = std::iter::once(&h.cwd).chain(&h.workspace_roots).find(named);
         Some(Signal {
             who: display_name(who),
-            session: hash(&h.session_id),
+            session: hash(session.map_or("", |s| s)),
             act,
-            folder: clean(folder_name(&h.cwd), FOLDER_MAX),
+            folder: clean(folder_name(folder.map_or("", |s| s)), FOLDER_MAX),
         })
     }
 
@@ -143,12 +196,28 @@ impl Signal {
 }
 
 fn tool_act(tool: &str) -> Act {
-    match tool {
-        "Read" | "Glob" | "Grep" | "LS" | "NotebookRead" => Act::Read,
-        "Edit" | "MultiEdit" | "Write" | "NotebookEdit" | "apply_patch" => Act::Write,
-        "Bash" | "PowerShell" | "Monitor" => Act::Run,
-        "WebFetch" | "WebSearch" => Act::Web,
-        "AskUserQuestion" | "ExitPlanMode" => Act::Wait,
+    // Sin mayúsculas ni guiones: `WebFetch` y `web_fetch` son la misma.
+    let name: String = tool.chars().filter(|c| *c != '_').collect::<String>().to_lowercase();
+    match name.as_str() {
+        "read" | "glob" | "grep" | "ls" | "notebookread" | "readfile" | "view" | "viewfile" | "viewimage" | "listdir" | "grepsearch"
+        | "filesearch" | "semanticsearch" | "codebasesearch" => Act::Read,
+        "edit"
+        | "multiedit"
+        | "write"
+        | "notebookedit"
+        | "applypatch"
+        | "create"
+        | "delete"
+        | "editfile"
+        | "writefile"
+        | "createfile"
+        | "deletefile"
+        | "replacestringinfile"
+        | "multireplacestringinfile"
+        | "inserteditintofile" => Act::Write,
+        "bash" | "powershell" | "monitor" | "shell" | "execcommand" | "runcommand" | "runinterminal" => Act::Run,
+        "webfetch" | "websearch" | "searchweb" | "fetchwebpage" => Act::Web,
+        "askuserquestion" | "exitplanmode" | "askuser" | "askquestion" | "requestuserinput" => Act::Wait,
         _ => Act::Think,
     }
 }
@@ -216,7 +285,9 @@ struct Work {
 #[derive(Default)]
 pub struct Agents {
     works: Vec<Work>,
-    late: Option<(Notice, u64, f64)>,
+    late: Vec<(Notice, u64, f64)>,
+    /// A quién se sigue.
+    lead: Option<u64>,
 }
 
 impl Agents {
@@ -225,8 +296,10 @@ impl Agents {
         self.works.retain(|w| now - w.last < LOST_S);
         let at = self.works.iter().position(|w| w.session == s.session && w.who == s.who);
         // Siguió, o contestó el usuario: lo que esperaba ya no es verdad.
-        if self.late.as_ref().is_some_and(|(_, session, _)| *session == s.session) {
-            self.late = None;
+        self.late.retain(|(_, session, _)| *session != s.session);
+        let leads = |w: &Work| Some(w.session) == self.lead && now - w.last < LEAD_S;
+        if !self.works.iter().any(leads) {
+            self.lead = Some(s.session);
         }
         let kind = match s.act {
             Act::Done | Act::Fail | Act::Gone => {
@@ -272,20 +345,31 @@ impl Agents {
         })
     }
 
-    /// Ahora no se podía enseñar: se guarda, solo el último.
+    /// Ahora no se podía enseñar: se guarda, uno por sesión.
     pub fn later(&mut self, n: Notice, session: u64, now: f64) {
-        self.late = Some((n, session, now));
+        self.late.retain(|(_, s, _)| *s != session);
+        if self.late.len() == LATE_MAX {
+            self.late.remove(0);
+        }
+        self.late.push((n, session, now));
     }
 
-    /// El aviso que esperaba, si sigue siendo noticia.
+    /// El aviso que más esperó, si sigue siendo noticia; antes, el de quien
+    /// necesita al usuario.
     pub fn take_late(&mut self, now: f64) -> Option<Notice> {
-        self.late.take().filter(|(_, _, at)| now - at < LATE_S).map(|(n, _, _)| n)
+        self.late.retain(|(_, _, at)| now - at < LATE_S);
+        let first = self.late.iter().position(|(n, _, _)| n.kind == NoticeKind::Wait).unwrap_or(0);
+        (first < self.late.len()).then(|| self.late.remove(first).0)
     }
 
-    /// Lo que hace el que se movió el último.
+    /// Lo que hace el que espera al usuario; si ninguno, el que se sigue, y
+    /// si ya acabó, el que se movió el último.
     pub fn doing(&self, now: f64) -> Option<Act> {
-        let live = self.works.iter().filter(|w| now - w.last < LOST_S);
-        live.max_by(|a, b| a.last.total_cmp(&b.last)).map(|w| w.act)
+        let live = || self.works.iter().filter(|w| now - w.last < LOST_S);
+        let waits = live().find(|w| w.act == Act::Wait);
+        let lead = || live().find(|w| Some(w.session) == self.lead);
+        let last = || live().max_by(|a, b| a.last.total_cmp(&b.last));
+        waits.or_else(lead).or_else(last).map(|w| w.act)
     }
 }
 
@@ -372,6 +456,64 @@ mod tests {
     }
 
     #[test]
+    fn an_odd_field_does_not_lose_the_step() {
+        let odd = r#"{"hook_event_name":"Stop","cwd":null,"session_id":7,"status":null,"background_tasks":null}"#;
+        assert_eq!(hook(odd), Some(Act::Done));
+    }
+
+    #[test]
+    fn what_cursor_tells() {
+        let cursor = |rest: &str| {
+            let json = format!(
+                r#"{{"conversation_id":"c1","session_id":"c1","cursor_version":"3.3.16","user_email":null,"workspace_roots":["/c:/work/notes"],{rest}}}"#
+            );
+            Signal::from_hook("cursor", json.as_bytes())
+        };
+        let s = cursor(r#""hook_event_name":"beforeSubmitPrompt","prompt":"secret""#).unwrap();
+        assert_eq!((s.who.as_str(), s.act, s.folder.as_str()), ("Cursor", Act::Think, "notes"));
+        assert!(!s.encode().contains("secret"));
+        let act = |rest: &str| cursor(rest).map(|s| s.act);
+        assert_eq!(act(r#""hook_event_name":"postToolUse","tool_name":"Shell""#), Some(Act::Run));
+        assert_eq!(act(r#""hook_event_name":"stop","status":"completed""#), Some(Act::Done));
+        assert_eq!(act(r#""hook_event_name":"stop","status":"aborted""#), Some(Act::Gone));
+        assert_eq!(act(r#""hook_event_name":"stop","status":"error""#), Some(Act::Fail));
+        assert_eq!(act(r#""hook_event_name":"sessionEnd""#), Some(Act::Gone));
+        let marked = "\u{feff}{\"hook_event_name\":\"stop\"}\r\n";
+        assert!(Signal::from_hook("cursor", marked.as_bytes()).is_some());
+    }
+
+    #[test]
+    fn what_copilot_tells() {
+        let act = |json: &str| Signal::from_hook("copilot", json.as_bytes()).map(|s| s.act);
+        let post = |t: &str| act(&format!(r#"{{"hook_event_name":"PostToolUse","tool_name":"{t}"}}"#));
+        assert_eq!(post("view"), Some(Act::Read));
+        assert_eq!(post("replace_string_in_file"), Some(Act::Write));
+        assert_eq!(post("web_fetch"), Some(Act::Web));
+        assert_eq!(post("ask_user"), Some(Act::Think), "ya le contestaron");
+        let error = |r: bool| act(&format!(r#"{{"hook_event_name":"ErrorOccurred","recoverable":{r}}}"#));
+        assert_eq!((error(true), error(false)), (None, Some(Act::Fail)));
+    }
+
+    #[test]
+    fn what_antigravity_tells() {
+        let anti = |rest: &str| {
+            let json = format!(r#"{{"conversationId":"a","workspacePaths":["C:\\work\\notes"],"cwd":"",{rest}}}"#);
+            Signal::from_hook("antigravity", json.as_bytes()).unwrap()
+        };
+        let s = anti(r#""hookEventName":"PreToolUse","toolCall":{"id":"1","name":"run_command","args":{}}"#);
+        assert_eq!((s.who.as_str(), s.act, s.folder.as_str()), ("Antigravity", Act::Run, "notes"));
+        let stop = |rest: &str| anti(&format!(r#""hookEventName":"Stop",{rest}"#)).act;
+        assert_eq!(stop(r#""terminationReason":"NO_TOOL_CALL","fullyIdle":true"#), Act::Done);
+        assert_eq!(stop(r#""terminationReason":"NO_TOOL_CALL","fullyIdle":false"#), Act::Think);
+        assert_eq!(stop(r#""terminationReason":"USER_CANCELED""#), Act::Gone);
+        assert_eq!(stop(r#""terminationReason":"ERROR""#), Act::Fail);
+        // Uno de sus ayudantes acabó: es la misma sesión, y sigue.
+        let sub = anti(r#""hookEventName":"Stop","rootConversationId":"main""#);
+        let main = anti(r#""hookEventName":"PreInvocation","rootConversationId":"main""#);
+        assert_eq!((sub.act, sub.session), (Act::Think, main.session));
+    }
+
+    #[test]
     fn a_plain_event_works_for_any_other_helper() {
         let s = Signal::from_event("my-bot", "done").unwrap();
         assert_eq!((s.who.as_str(), s.act), ("My-bot", Act::Done));
@@ -440,14 +582,48 @@ mod tests {
         let mut a = Agents::default();
         a.on(&sig(1, Act::Read), 0.0, &cfg);
         a.on(&sig(2, Act::Write), 5.0, &cfg);
-        assert_eq!(a.doing(6.0), Some(Act::Write));
-        a.on(&sig(2, Act::Gone), 7.0, &cfg);
-        assert_eq!(a.doing(8.0), Some(Act::Read));
-        assert_eq!(a.doing(LOST_S + 1.0), None);
+        assert_eq!(a.doing(6.0), Some(Act::Read), "se sigue al primero");
+        a.on(&sig(1, Act::Gone), 7.0, &cfg);
+        assert_eq!(a.doing(8.0), Some(Act::Write));
+        assert_eq!(a.doing(LOST_S + 5.0), None);
         for i in 0..200 {
             a.on(&sig(100 + i, Act::Think), 10.0, &cfg);
         }
         assert!(a.works.len() <= SESSIONS);
+    }
+
+    #[test]
+    fn follows_another_when_the_first_goes_quiet() {
+        let cfg = AgentSettings::default();
+        let mut a = Agents::default();
+        a.on(&sig(1, Act::Read), 0.0, &cfg);
+        a.on(&sig(2, Act::Run), LEAD_S - 1.0, &cfg);
+        assert_eq!(a.doing(LEAD_S), Some(Act::Read));
+        a.on(&sig(2, Act::Run), LEAD_S, &cfg);
+        assert_eq!(a.doing(LEAD_S), Some(Act::Run));
+        a.on(&sig(1, Act::Write), LEAD_S + 1.0, &cfg);
+        assert_eq!(a.doing(LEAD_S + 1.0), Some(Act::Run), "y se queda con ese");
+    }
+
+    #[test]
+    fn who_needs_you_goes_first() {
+        let cfg = AgentSettings {
+            done_after_s: 0,
+            ..AgentSettings::default()
+        };
+        let mut a = Agents::default();
+        a.on(&sig(1, Act::Think), 0.0, &cfg);
+        a.on(&sig(2, Act::Think), 0.0, &cfg);
+        let wait = a.on(&sig(2, Act::Wait), 1.0, &cfg).unwrap();
+        a.on(&sig(1, Act::Run), 2.0, &cfg);
+        assert_eq!(a.doing(2.0), Some(Act::Wait), "el otro sigue, pero este espera");
+        // Los avisos de los dos esperan su turno: no se pierde ninguno.
+        let done = a.on(&sig(1, Act::Done), 3.0, &cfg).unwrap();
+        a.later(done.clone(), 1, 3.0);
+        a.later(wait.clone(), 2, 4.0);
+        assert_eq!(a.take_late(5.0), Some(wait));
+        assert_eq!(a.take_late(5.0), Some(done));
+        assert_eq!(a.take_late(5.0), None);
     }
 
     #[test]

@@ -130,9 +130,9 @@ pub enum AppEvent {
         short: String,
         layout: String,
     },
-    /// Si Claude Code está conectado, y qué impidió cambiarlo.
-    AgentLink {
-        on: bool,
+    /// Qué ayudantes de IA están conectados, y qué impidió cambiar el primero.
+    AgentLinks {
+        on: Vec<(notchi_core::agent_hooks::Helper, bool)>,
         problem: Option<notchi_core::agent::NoticeKind>,
     },
     /// Una ventana a pantalla completa cubre el monitor del notch (o dejó de).
