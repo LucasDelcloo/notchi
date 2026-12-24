@@ -17,6 +17,7 @@ mod app;
 mod autostart;
 mod clock;
 mod commands;
+mod crowd;
 mod dragdrop;
 mod events;
 mod gfx;

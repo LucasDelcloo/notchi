@@ -7,6 +7,7 @@ pub mod agent_hooks;
 pub mod agent_step;
 pub mod alerts;
 pub mod cliphist;
+pub mod crowd;
 pub mod datetime;
 pub mod devices;
 pub mod equalizer;

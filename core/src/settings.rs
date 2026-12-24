@@ -398,6 +398,18 @@ pub enum AgentShow {
     Always,
 }
 
+/// Con varios ayudantes trabajando a la vez, a cuál imita la mascota.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Several {
+    /// A todos: una mascota por cada uno.
+    #[default]
+    Together,
+    /// Al último con el que habló el usuario.
+    Latest,
+    /// A este mientras trabaje; si no, como `Latest`.
+    First(Helper),
+}
+
 /// Lo que se dice de un ayudante de IA.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -415,6 +427,8 @@ pub struct AgentSettings {
     pub sound: bool,
     #[serde(deserialize_with = "lenient")]
     pub show: AgentShow,
+    #[serde(deserialize_with = "lenient")]
+    pub several: Several,
 }
 
 impl Default for AgentSettings {
@@ -425,6 +439,7 @@ impl Default for AgentSettings {
             waits: true,
             sound: false,
             show: AgentShow::Glances,
+            several: Several::Together,
         }
     }
 }
@@ -1457,5 +1472,16 @@ b	c"
         assert!(!Settings::default().from_a_newer_version());
         // Sanear no borra la evidencia antes de que la app decida no escribir.
         assert!(!s.clone().sanitized().from_a_newer_version());
+    }
+    #[test]
+    fn several_helpers_stand_side_by_side_unless_told_otherwise() {
+        let read = |json: &str| serde_json::from_str::<AgentSettings>(json).unwrap().several;
+        assert_eq!(read("{}"), Several::Together);
+        assert_eq!(read(r#"{"several":"Plaid"}"#), Several::Together);
+        let s = AgentSettings {
+            several: Several::First(Helper::Codex),
+            ..Default::default()
+        };
+        assert_eq!(read(&serde_json::to_string(&s).unwrap()), s.several);
     }
 }

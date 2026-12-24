@@ -800,6 +800,48 @@ fn agent_links(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, links: &mut notchi_cor
     );
 }
 
+/// Con varios trabajando a la vez: todos, el último, o uno por delante.
+fn agents_at_once(
+    ui: &mut Ui,
+    ctl: &mut Ctl,
+    r: Rect,
+    several: &mut notchi_core::settings::Several,
+    links: &notchi_core::agent_hooks::Links,
+) {
+    use notchi_core::agent_hooks::Helper;
+    use notchi_core::settings::Several;
+    let first = |h: &Helper| links.get(*h) || *several == Several::First(*h);
+    let firsts = Helper::ALL.into_iter().filter(first).map(Several::First);
+    let choices: Vec<Several> = [Several::Together, Several::Latest].into_iter().chain(firsts).collect();
+    let labels: Vec<String> = choices
+        .iter()
+        .map(|c| match c {
+            Several::Together => t!("Uno al lado del otro", "Side by side").to_string(),
+            Several::Latest => t!("Solo el último", "Only the latest").to_string(),
+            Several::First(h) => notchi_core::tf!("Primero {}", "{} first", h.name()),
+        })
+        .collect();
+    let sub = match several {
+        Several::Together => t!("Una mascota por cada uno, hasta tres", "A mascot for each, up to three"),
+        Several::Latest => t!("El último al que le pidió algo", "The one you last asked something"),
+        Several::First(_) => t!("Los demás, cuando ese no trabaja", "The others only while it isn't working"),
+    };
+    let slot = row(
+        ui,
+        r,
+        None,
+        t!("Varios a la vez", "Several at once"),
+        Some(sub),
+        SEGMENTED_W,
+        ctl.c(),
+    );
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let at = choices.iter().position(|c| c == several).unwrap_or(0);
+    if let Some(i) = dropdown(ui, ctl, wid("set.agents.several"), slot, &labels, at) {
+        *several = choices[i];
+    }
+}
+
 /// Los ayudantes de IA: a cuáles se conecta y de qué avisan.
 fn agents(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
     use notchi_core::settings::DONE_AFTER_MAX;
@@ -815,6 +857,9 @@ fn agents(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
         kinds.extend([RowKind::Plain; 2]);
         if s.mascot {
             kinds.push(RowKind::TwoLine);
+            if a.show == notchi_core::settings::AgentShow::Always {
+                kinds.push(RowKind::TwoLine);
+            }
         }
     }
     let rows = p.card(ui, ctl, &kinds);
@@ -840,6 +885,7 @@ fn agents(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
         switch_row(ui, ctl, next(), "set.agents.sound", None, title, None, &mut a.sound);
         if s.mascot {
             use notchi_core::settings::AgentShow::{self, *};
+            let always = a.show == Always;
             let slot = row(
                 ui,
                 next(),
@@ -858,6 +904,9 @@ fn agents(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
             let labels = [t!("Nunca", "Never"), t!("A ratos", "At times"), t!("Siempre", "Always")];
             if let Some(i) = segmented(ui, ctl, wid("set.agents.show"), slot, &labels, at) {
                 a.show = SHOW[i];
+            }
+            if always {
+                agents_at_once(ui, ctl, next(), &mut a.several, &s.agent_links);
             }
         }
     }

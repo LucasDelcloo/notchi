@@ -287,6 +287,8 @@ pub struct AppState {
     pub mascot: Option<notchi_core::mascot::Mascot>,
     /// Sus visitas mientras se usa el PC, y hacia dónde queda el puntero.
     pub visits: notchi_core::visit::Visits,
+    /// Las de los ayudantes de IA que trabajan ahora, cuando salen todas.
+    pub crowd: notchi_core::crowd::Crowd,
     pub mascot_look: (f32, f32),
     /// La batería de los dispositivos, unidas sus fuentes.
     pub devices: notchi_core::devices::DeviceBook,
@@ -338,6 +340,7 @@ impl AppState {
             drop_zone: None,
             mascot: None,
             visits: Default::default(),
+            crowd: Default::default(),
             mascot_look: (0.0, 0.0),
             devices: Default::default(),
             low_battery: Default::default(),

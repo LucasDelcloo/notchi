@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 /// Los que Notchi sabe conectar. Otro cualquiera puede avisar por su cuenta
 /// con `notchi --agent <nombre> --event <paso>`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Helper {
     Claude,
     Codex,

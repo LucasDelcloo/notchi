@@ -3,6 +3,7 @@
 //! que solo pasa qué clase de paso es y el nombre de la carpeta. Lo que se
 //! escribe, lo que contestan y el código no salen de ese proceso.
 
+use crate::agent_hooks::Helper;
 use crate::agent_step::tool_act;
 use crate::settings::AgentSettings;
 use crate::todo::lenient;
@@ -426,16 +427,24 @@ impl Agents {
     /// Lo que hace el que espera al usuario; si ninguno, el que se sigue, y
     /// si ya acabó, el que se movió el último.
     pub fn doing(&self, now: f64) -> Option<Act> {
-        self.leading(now).map(|(_, act)| act)
+        self.leading(now, None).map(|(_, act)| act)
     }
 
-    /// Lo mismo, y quién es.
-    pub fn leading(&self, now: f64) -> Option<(&str, Act)> {
+    /// Lo mismo, y quién es. Con `first`, ese por delante de los demás.
+    pub fn leading(&self, now: f64, first: Option<Helper>) -> Option<(&str, Act)> {
         let live = || self.works.iter().filter(|w| now - w.last < LOST_S);
+        let is_first = |w: &&Work| first.is_some() && Helper::of(&w.who) == first;
+        let first = live().filter(is_first).max_by(|a, b| a.last.total_cmp(&b.last));
         let waits = live().find(|w| w.act == Act::Wait);
         let lead = || live().find(|w| Some(w.session) == self.lead);
         let last = || live().max_by(|a, b| a.last.total_cmp(&b.last));
-        waits.or_else(lead).or_else(last).map(|w| (w.who.as_str(), w.shown(now)))
+        first.or(waits).or_else(lead).or_else(last).map(|w| (w.who.as_str(), w.shown(now)))
+    }
+
+    /// Lo que hace cada uno, en el orden en que empezaron.
+    pub fn all(&self, now: f64) -> impl Iterator<Item = (u64, &str, Act)> {
+        let live = self.works.iter().filter(move |w| now - w.last < LOST_S);
+        live.map(move |w| (w.session, w.who.as_str(), w.shown(now)))
     }
 
     /// Cuándo hay que volver a mirar aunque nadie avise.
@@ -740,7 +749,7 @@ mod tests {
         a.on(&sig(1, Act::Read), 0.0, &cfg);
         a.on(&sig(2, Act::Write), 5.0, &cfg);
         assert_eq!(a.doing(6.0), Some(Act::Read), "se sigue al primero");
-        let who = a.leading(6.0).map(|(who, _)| crate::agent_hooks::Helper::of(who));
+        let who = a.leading(6.0, None).map(|(who, _)| Helper::of(who));
         assert_eq!(who, Some(Some(crate::agent_hooks::Helper::Claude)));
         a.on(&sig(1, Act::Gone), 7.0, &cfg);
         assert_eq!(a.doing(8.0), Some(Act::Write));
@@ -749,6 +758,27 @@ mod tests {
             a.on(&sig(100 + i, Act::Think), 10.0, &cfg);
         }
         assert!(a.works.len() <= SESSIONS);
+    }
+
+    #[test]
+    fn one_can_go_first_and_all_can_be_asked_for() {
+        let cfg = AgentSettings::default();
+        let mut a = Agents::default();
+        let codex = |act| Signal {
+            who: "Codex".into(),
+            ..sig(2, act)
+        };
+        a.on(&sig(1, Act::Read), 0.0, &cfg);
+        a.on(&codex(Act::Run), 1.0, &cfg);
+        assert_eq!(a.leading(2.0, None), Some(("Claude", Act::Read)));
+        assert_eq!(a.leading(2.0, Some(Helper::Codex)), Some(("Codex", Act::Run)));
+        assert_eq!(a.leading(2.0, Some(Helper::Cursor)), Some(("Claude", Act::Read)), "no trabaja");
+        let all: Vec<_> = a.all(2.0).collect();
+        assert_eq!(all, [(1, "Claude", Act::Read), (2, "Codex", Act::Run)]);
+        // Uno acaba: de ese se avisa igual, y el otro sigue.
+        let n = a.on(&codex(Act::Done), 60.0, &cfg).unwrap();
+        assert_eq!((n.who.as_str(), n.kind), ("Codex", NoticeKind::Done(Some(59))));
+        assert_eq!(a.all(60.0).count(), 1);
     }
 
     #[test]
