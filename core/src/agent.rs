@@ -18,15 +18,19 @@ const FOLDER_MAX: usize = 40;
 const SESSIONS: usize = 32;
 /// Y tantos avisos esperando: más ya no se leerían.
 const LATE_MAX: usize = 4;
-/// Con varios a la vez se sigue a uno mientras no pare tanto; si no, la
-/// mascota saltaría de lo de uno a lo de otro.
-const LEAD_S: f64 = 12.0;
+/// Con varios a la vez se sigue al último con el que habló el usuario, y a ese
+/// mientras no calle tanto; si no, la mascota saltaría de lo de uno a lo de
+/// otro. Pensar o ejecutar algo un rato no es callarse.
+const LEAD_S: f64 = 60.0;
 /// Leer un archivo dura milisegundos: lo que se hizo se ve al menos este rato
 /// antes de volver a pensar, o no se vería nada.
 const SEEN_S: f64 = 1.5;
 /// Dos pasos seguidos salen de procesos distintos y pueden llegar cambiados:
 /// el que salió antes, por menos que esto (ms), ya no cuenta.
 const SWAPPED_MS: u64 = 5000;
+/// Las herramientas de una misma tanda empiezan juntas: se ve la que suele
+/// tardar más, no la última.
+const BATCH_S: f64 = 1.5;
 
 /// Lo que hace un ayudante.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -55,6 +59,9 @@ pub struct Signal {
     /// Cuándo salió (ms), para ordenarlos; 0 si no se sabe.
     #[serde(default)]
     pub at: u64,
+    /// El usuario acaba de pedirle algo.
+    #[serde(default)]
+    pub asked: bool,
 }
 
 /// De lo que cuenta un ayudante, lo único que se lee. Cada uno lo llama a su
@@ -171,6 +178,7 @@ impl Signal {
             act,
             folder: clean(folder_name(folder.map_or("", |s| s)), FOLDER_MAX),
             at: 0,
+            asked: matches!(h.hook_event_name.as_str(), "UserPromptSubmit" | "beforeSubmitPrompt"),
         })
     }
 
@@ -194,6 +202,7 @@ impl Signal {
             act,
             folder: String::new(),
             at: 0,
+            asked: false,
         })
     }
 
@@ -301,10 +310,22 @@ struct Work {
     at: u64,
 }
 
+/// De las herramientas de una tanda, la que se ve: la de más.
+fn weight(act: Act) -> u8 {
+    match act {
+        Act::Read => 1,
+        Act::Write => 2,
+        Act::Web => 3,
+        Act::Run => 4,
+        _ => 0,
+    }
+}
+
 impl Work {
     fn turn(&mut self, act: Act, now: f64) {
         self.last = now;
-        if self.act == act {
+        let together = now - self.began < BATCH_S && (1..weight(self.act)).contains(&weight(act));
+        if self.act == act || together {
             return;
         }
         let seen = self.began + SEEN_S;
@@ -333,14 +354,15 @@ impl Agents {
     pub fn on(&mut self, s: &Signal, now: f64, cfg: &AgentSettings) -> Option<Notice> {
         self.works.retain(|w| now - w.last < LOST_S);
         let at = self.works.iter().position(|w| w.session == s.session && w.who == s.who);
-        let ends = matches!(s.act, Act::Done | Act::Fail | Act::Gone);
-        if !ends && s.at > 0 && at.is_some_and(|i| (1..SWAPPED_MS).contains(&self.works[i].at.saturating_sub(s.at))) {
+        // Una herramienta que ya acabó no vuelve a empezar.
+        let over = |w: &Work| w.act == Act::Think && (1..SWAPPED_MS).contains(&w.at.saturating_sub(s.at));
+        if weight(s.act) > 0 && s.at > 0 && at.is_some_and(|i| over(&self.works[i])) {
             return None;
         }
         // Siguió, o contestó el usuario: lo que esperaba ya no es verdad.
         self.late.retain(|(_, session, _)| *session != s.session);
         let leads = |w: &Work| Some(w.session) == self.lead && now - w.last < LEAD_S;
-        if !self.works.iter().any(leads) {
+        if s.asked || !self.works.iter().any(leads) {
             self.lead = Some(s.session);
         }
         let kind = match s.act {
@@ -359,7 +381,11 @@ impl Agents {
                         let w = &mut self.works[i];
                         let was = w.act;
                         w.turn(act, now);
-                        w.at = s.at;
+                        w.at = w.at.max(s.at);
+                        if s.at + SWAPPED_MS < w.at {
+                            // El reloj del PC se atrasó.
+                            w.at = s.at;
+                        }
                         Some(was)
                     }
                     None => {
@@ -456,6 +482,7 @@ mod tests {
             act,
             folder: "notes".into(),
             at: 0,
+            asked: false,
         }
     }
 
@@ -492,6 +519,34 @@ mod tests {
     }
 
     #[test]
+    fn of_tools_that_start_together_the_long_one_is_seen() {
+        let cfg = AgentSettings::default();
+        let at = |act, at| Signal { at, ..sig(1, act) };
+        for order in [[Act::Run, Act::Read], [Act::Read, Act::Run]] {
+            let mut a = Agents::default();
+            a.on(&at(Act::Think, 100_000), 0.0, &cfg);
+            a.on(&at(order[0], 105_000), 5.0, &cfg);
+            a.on(&at(order[1], 104_990), 5.01, &cfg);
+            assert_eq!(a.doing(30.0), Some(Act::Run), "{order:?}");
+            // Si después empieza otra, es que la larga acabó.
+            a.on(&at(Act::Read, 140_000), 40.0, &cfg);
+            assert_eq!(a.doing(40.0), Some(Act::Read));
+        }
+    }
+
+    #[test]
+    fn follows_the_one_the_user_talked_to() {
+        let cfg = AgentSettings::default();
+        let asked = Signal::from_hook("claude", br#"{"hook_event_name":"UserPromptSubmit","session_id":"b"}"#).unwrap();
+        assert!(asked.asked && Signal::decode(asked.encode().as_bytes()).unwrap().asked);
+        let mut a = Agents::default();
+        a.on(&sig(1, Act::Run), 0.0, &cfg);
+        a.on(&asked, 1.0, &cfg);
+        a.on(&sig(1, Act::Write), 2.0, &cfg);
+        assert_eq!(a.doing(2.0), Some(Act::Think));
+    }
+
+    #[test]
     fn steps_that_arrive_swapped_do_not_stick() {
         let cfg = AgentSettings::default();
         let mut a = Agents::default();
@@ -503,10 +558,10 @@ mod tests {
         a.on(&at(Act::Run, 111_000), 11.0, &cfg);
         assert_eq!(a.doing(11.0), Some(Act::Run));
         // Si el reloj del PC se atrasó, no se queda sordo.
-        a.on(&at(Act::Write, 50_000), 12.0, &cfg);
-        assert_eq!(a.doing(12.0), Some(Act::Write));
-        a.on(&at(Act::Gone, 49_999), 13.0, &cfg);
-        assert_eq!(a.doing(13.0), None, "acabar siempre cuenta");
+        a.on(&at(Act::Write, 50_000), 15.0, &cfg);
+        assert_eq!(a.doing(15.0), Some(Act::Write));
+        a.on(&at(Act::Gone, 49_999), 16.0, &cfg);
+        assert_eq!(a.doing(16.0), None, "acabar siempre cuenta");
     }
 
     #[test]
