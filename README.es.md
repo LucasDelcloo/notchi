@@ -29,7 +29,7 @@ Cerrado es un reloj pequeño con la batería. Al llevar el puntero encima se abr
 2. Pulse **Abrir**.
 3. El notch pregunta **«¿Iniciar con Windows?»**. Elija Sí o No; se cambia después.
 
-Rusty Files lo mantiene al día; Notchi nunca se actualiza solo. Para abrir Configuración, pulse el engranaje del notch abierto o haga clic derecho en su icono de la bandeja.
+Rusty Files lo mantiene al día; Notchi nunca se actualiza solo. Para abrir Configuración, pulse el engranaje del notch abierto o haga clic derecho en su icono de la bandeja. **Ctrl+F** busca en ella.
 
 <details>
 <summary><b>Sin Rusty Files</b></summary>

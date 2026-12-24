@@ -6,6 +6,7 @@
 //! `paint` como unos ajustes nuevos que la app aplica (`App::apply_settings`).
 
 mod controls;
+mod search;
 mod sections;
 mod sidebar;
 
@@ -192,6 +193,7 @@ pub struct SettingsWindow {
     displays: Vec<Display>,
     /// Los dispositivos con batería que ve la app (`set_devices`).
     devices: Vec<notchi_core::devices::Device>,
+    search: search::Search,
     /// El foco del teclado acaba de moverse: el panel se desplaza hasta él.
     focus_moved: bool,
     /// Se está usando el teclado: con el foco en la lista de secciones, la
@@ -242,6 +244,7 @@ impl SettingsWindow {
             content_h: 0.0,
             displays: displays(),
             devices: Vec::new(),
+            search: Default::default(),
             focus_moved: false,
             keyboard: false,
         };
@@ -477,6 +480,29 @@ impl SettingsWindow {
         }
     }
 
+    /// Ctrl+F busca; con resultados a la vista, las flechas, Enter y Escape
+    /// son suyos, salvo que el teclado esté en otra parte.
+    fn search_key(&mut self, k: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool {
+        use windows::Win32::UI::Input::KeyboardAndMouse::*;
+        if k == VIRTUAL_KEY(0x46) && unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0 {
+            self.ctl.close_menu();
+            self.ctl.focus = None;
+            self.search.focus(&mut self.input);
+            return true;
+        }
+        let elsewhere = self.ctl.menu_open() || self.ctl.focus.is_some() || self.input.edit.is_some();
+        if !self.search.active() || (elsewhere && !self.search.focused(&self.input)) {
+            return false;
+        }
+        match k {
+            VK_UP | VK_DOWN => self.search.step(k == VK_DOWN),
+            VK_RETURN => self.search.open(),
+            VK_ESCAPE => self.search.clear(),
+            _ => return false,
+        }
+        true
+    }
+
     /// Una tecla (D107): Tab y Mayús+Tab mueven el foco; Espacio o Enter
     /// activan; izquierda y derecha mueven el control; arriba y abajo, sin
     /// control con el foco, cambian de sección, e izquierda y derecha recogen
@@ -486,6 +512,10 @@ impl SettingsWindow {
         use windows::Win32::UI::Input::KeyboardAndMouse::*;
         let done = (Some(LRESULT(0)), false);
         let k = VIRTUAL_KEY(vk);
+        if self.search_key(k) {
+            self.invalidate();
+            return done;
+        }
         // Con un campo de texto enfocado, las teclas son suyas; Escape, Enter
         // y Tab lo sueltan (D126).
         if self.input.edit.is_some() {
@@ -589,6 +619,19 @@ impl SettingsWindow {
                     self.content_h = 0.0;
                     self.ctl.close_menu();
                 }
+                let page = search::Page {
+                    size,
+                    settings,
+                    displays: &self.displays,
+                    devices: &self.devices,
+                };
+                if let Some(to) = self.search.draw(&mut ui, c, &page) {
+                    section = to.section;
+                    self.section = to.section;
+                    self.scroll = to.scroll;
+                    self.content_h = to.content_h;
+                    self.ctl.close_menu();
+                }
                 let panel = Rect::new(SIDEBAR_W, 0.0, size.0 - SIDEBAR_W, size.1);
                 // Acotada antes de dibujar: si no, una sección que cabe entera
                 // (o el final de una que no) se veía saltar un frame y volver.
@@ -609,6 +652,7 @@ impl SettingsWindow {
                 );
                 ui.c.unclip();
                 self.ctl.finish(&mut ui);
+                self.search.draw_lit(&mut ui, c, section, self.scroll);
                 // Un deslizador del cristal que se arrastra: la app lo enseña ya (D133).
                 self.preview = self.ctl.preview.take();
                 // Si el foco del teclado cayó fuera de la vista, el panel baja o sube hasta él.

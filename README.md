@@ -29,7 +29,7 @@ Closed, it is a small clock with your battery. Move the pointer onto it and it o
 2. Press **Open**.
 3. The notch asks **"Start with Windows?"**. Choose Yes or No; you can change it later.
 
-Rusty Files keeps it up to date; Notchi never updates itself. To open Settings, click the gear on the open notch or right-click its icon in the taskbar tray.
+Rusty Files keeps it up to date; Notchi never updates itself. To open Settings, click the gear on the open notch or right-click its icon in the taskbar tray. **Ctrl+F** searches them.
 
 <details>
 <summary><b>Without Rusty Files</b></summary>
