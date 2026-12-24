@@ -89,6 +89,14 @@ const TIMER_REST: usize = 16;
 const TIMER_MASCOT: usize = 17;
 /// Tope de los frames de la mascota: se dibuja por software (O47).
 const MASCOT_FPS: f64 = 30.0;
+/// Con el notch apartado, o la tecla que lo aparta pulsada: dónde está el puntero.
+const TIMER_ASIDE: usize = 27;
+const ASIDE_MS: u32 = 30;
+/// Lo que queda del notch apartado.
+const ASIDE_GEOM: (f32, f32, f32) = (120.0, 3.0, 1.5);
+/// Hasta dónde llega "junto al notch", a los lados y por debajo (dp): lo que
+/// miden las pestañas de un navegador y poco más.
+const ASIDE_NEAR: (f32, f32) = (70.0, 24.0);
 /// Volver a mirar la pantalla completa (`fullscreen_recheck_ms`, D93).
 const TIMER_FULLSCREEN_RECHECK: usize = 18;
 /// Guardado de `settings.json` con debounce (O10).
@@ -505,6 +513,10 @@ pub struct App {
     /// Vigila la pantalla completa y el primer plano (D93, D94); None si
     /// `hide_fullscreen` está apagado o no arrancó.
     fullscreen_watch: Option<services::fullscreen::FullscreenWatcher>,
+    /// El notch, apartado mientras se mantiene una tecla, y el sitio que ocupaba.
+    aside: notchi_core::step_aside::Aside,
+    aside_spot: Rect,
+    side_button: Option<services::side_button::SideButton>,
     /// Una fase del Pomodoro terminó a pantalla completa: suena y se abre al
     /// salir (D93).
     pomodoro_pending: bool,
@@ -640,6 +652,9 @@ impl App {
             glass_dark_ink: false,
             skin: None,
             fullscreen_watch: None,
+            aside: Default::default(),
+            aside_spot: Rect::new(0.0, 0.0, 0.0, 0.0),
+            side_button: None,
             pomodoro_pending: false,
             fullscreen_rechecks: 0,
             charger: ChargerWatch::default(),
@@ -1019,6 +1034,7 @@ impl App {
                 if !self.hovering {
                     self.hovering = true;
                     self.track_leave();
+                    self.want_side_button(true);
                     let now = clock::mono();
                     if !self.expanded && self.peek.is_some() {
                         // Sobre el aviso: no abre la página y no caduca mientras se lee.
@@ -1306,6 +1322,9 @@ impl App {
                 match wp.0 {
                     WTS_SESSION_LOCK => {
                         self.locked = true;
+                        // Lo que se suelte con la sesión bloqueada no se sabrá.
+                        (self.aside.key, self.aside.button) = (false, false);
+                        self.aside_step();
                         self.glass.stop(self.hwnd, &mut self.gfx);
                     }
                     WTS_SESSION_UNLOCK => {
@@ -1466,6 +1485,7 @@ impl App {
                 unsafe {
                     let _ = KillTimer(self.hwnd, TIMER_SERVICES);
                 }
+                services::keys::set_aside_keys(self.st.settings.aside.keys());
                 if self.services.is_none() {
                     self.services = Some(services::Services::start(&self.sink, &needs(&self.st.settings)));
                 }
@@ -1501,6 +1521,16 @@ impl App {
                 }
                 self.request_frame();
             }
+            TIMER_ASIDE => {
+                // Pudo soltarse sin que llegara el aviso (una ventana de
+                // administrador). Al pulsarla no se mira: el gancho avisa antes
+                // de que Windows la dé por pulsada.
+                let down = |vk: i32| unsafe { GetAsyncKeyState(vk) } < 0;
+                self.aside.key &= self.st.settings.aside.keys().any(down);
+                self.aside_step();
+            }
+            // Apartado no se ve: el aviso espera a que vuelva.
+            TIMER_PEEK if self.aside.away() => {}
             TIMER_PEEK => {
                 unsafe {
                     let _ = KillTimer(self.hwnd, TIMER_PEEK);
@@ -1696,6 +1726,14 @@ impl App {
                     self.offer_hud(HudKind::Brightness(n));
                 }
             }
+            AppEvent::AsideKey(down) => {
+                self.aside.key = down;
+                self.aside_step();
+            }
+            AppEvent::AsideButton(down) => {
+                self.aside.button = down;
+                self.aside_step();
+            }
             AppEvent::Fullscreen(on) => {
                 if on != self.fullscreen {
                     self.set_fullscreen(on);
@@ -1810,6 +1848,7 @@ impl App {
     fn pointer_left(&mut self) {
         self.hovering = false;
         self.input.mouse = None;
+        self.want_side_button(false);
         if self.peek.is_some() {
             // El aviso vuelve a caducar, con unos segundos al menos.
             let left = (self.peek_until - clock::mono()).max(PEEK_LEAVE_S);
@@ -1827,7 +1866,7 @@ impl App {
     fn expand(&mut self) {
         // Escondido por una pantalla completa no se abre (D93): ni la bandeja
         // ni un hover que estaba en marcha.
-        if self.fullscreen {
+        if self.fullscreen || self.aside.away() {
             return;
         }
         self.leave_rest(RestExit::Open);
@@ -2167,6 +2206,14 @@ impl App {
     }
 
     fn target_mode(&self) -> Mode {
+        if self.aside.away() {
+            return Mode::Closed;
+        }
+        self.wanted_mode()
+    }
+
+    /// Lo que se vería sin apartarlo.
+    fn wanted_mode(&self) -> Mode {
         target_mode_for(
             self.expanded,
             self.planner_open,
@@ -2182,6 +2229,9 @@ impl App {
     /// Geometría del notch para `m`. Cerrado, se eleva un poco bajo el
     /// puntero: respuesta inmediata mientras corre el retardo de apertura.
     fn geom_for(&self, m: &Mode) -> Geom {
+        if self.aside.away() {
+            return Geom::new(ASIDE_GEOM.0, ASIDE_GEOM.1, ASIDE_GEOM.2);
+        }
         geom_for_mode(m, &self.st, self.hovering && !self.expanded)
     }
 
@@ -2941,7 +2991,79 @@ impl App {
     /// Notch abierto o en pantalla completa: los recordatorios esperan y lo
     /// demás se pierde (D88).
     fn blocked(&self) -> bool {
-        blocked_by(self.expanded, self.fullscreen)
+        blocked_by(self.expanded, self.fullscreen) || self.aside.away()
+    }
+
+    /// Mira la tecla, el botón y el puntero, y aparta el notch o lo devuelve.
+    /// Con todo suelto y el notch en su sitio, no queda ningún temporizador.
+    fn aside_step(&mut self) {
+        use notchi_core::step_aside::Around;
+        let dragging = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0;
+        // En el Shelf abierto, Ctrl y Mayús eligen varios archivos.
+        let choosing = self.expanded && self.st.page == PageKind::Shelf;
+        let p = self.cursor_dip();
+        let over = |r: Rect| p.is_some_and(|p| r.contains(p));
+        let r = self.target_hover_rect();
+        let near = Rect::new(r.x - ASIDE_NEAR.0, r.y, r.w + 2.0 * ASIDE_NEAR.0, r.h + ASIDE_NEAR.1);
+        let at = Around {
+            near: over(near) && !choosing,
+            over: over(self.aside_spot),
+            busy: self.text_focus || self.planner_open || self.fullscreen || dragging,
+        };
+        if let Some(away) = self.aside.step(at) {
+            self.set_aside(away);
+        }
+        unsafe {
+            if self.aside.watching() {
+                SetTimer(self.hwnd, TIMER_ASIDE, ASIDE_MS, None);
+            } else {
+                let _ = KillTimer(self.hwnd, TIMER_ASIDE);
+            }
+        }
+    }
+
+    /// Aparta el notch: se cierra, se queda en una raya y los clics pasan a lo
+    /// que hay debajo. Al volver sale lo que esperaba.
+    fn set_aside(&mut self, away: bool) {
+        pinfo!("aside: {}", if away { "away" } else { "back" });
+        window::set_click_through(self.hwnd, away);
+        if away {
+            self.collapse();
+            let g = geom_for_mode(&self.wanted_mode(), &self.st, false);
+            self.aside_spot = Rect::new(self.cx - g.w / 2.0, 0.0, g.w, g.h).inset(-shoulder_for(g.r) - 2.0, 0.0);
+            self.hovering = false;
+            self.input.mouse = None;
+            self.want_side_button(false);
+        } else {
+            if self.peek.is_some() {
+                self.peek_until = self.peek_until.max(clock::mono() + PEEK_LEAVE_S);
+                let left = self.peek_until - clock::mono();
+                unsafe {
+                    SetTimer(self.hwnd, TIMER_PEEK, (left * 1000.0) as u32, None);
+                }
+            }
+            // Ya estaba cerrado: saca lo que esperaba.
+            self.collapse();
+        }
+        self.request_frame();
+    }
+
+    /// Con el puntero encima (`over`), el botón lateral elegido es del notch.
+    fn want_side_button(&mut self, over: bool) {
+        let buttons = self.st.settings.aside.buttons();
+        if buttons == 0 {
+            self.side_button = None;
+            return;
+        }
+        if over && self.side_button.is_none() {
+            match services::side_button::SideButton::start(self.sink.clone()) {
+                Ok(b) => self.side_button = Some(b),
+                Err(e) => pwarn!("side button: {e}"),
+            }
+        }
+        if let Some(b) = &self.side_button {
+            b.want(if over { buttons } else { 0 });
+        }
     }
 
     /// Entra o sale de la pantalla completa (spec 6.2, D93). Al entrar se
@@ -3187,6 +3309,7 @@ impl App {
         if !self.rest_env {
             self.rest_after = new.mascot_after_s as f64;
         }
+        services::keys::set_aside_keys(new.aside.keys());
         if let Some(s) = self.services.as_mut() {
             s.reconcile(&needs(&new), &self.sink);
         }

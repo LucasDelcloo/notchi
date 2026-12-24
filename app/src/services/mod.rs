@@ -17,6 +17,7 @@ pub mod media;
 pub mod network;
 pub mod power;
 pub mod shelf_worker;
+pub mod side_button;
 pub mod sound;
 
 use crate::commands::MediaCmd;
@@ -157,7 +158,11 @@ impl Services {
             )
         });
         toggle(&mut self.keys, needs.keys, "keys", || {
-            try_start("keys", "no Caps Lock or language HUD", keys::KeysService::start(sink.clone()))
+            try_start(
+                "keys",
+                "no Caps Lock or language HUD, no key to move the notch aside",
+                keys::KeysService::start(sink.clone()),
+            )
         });
         if let Some(l) = &self.lyrics {
             l.set_online(needs.lyrics);

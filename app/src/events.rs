@@ -123,6 +123,10 @@ pub enum AppEvent {
     },
     /// El brillo de la pantalla (0..=100).
     Brightness(u8),
+    /// Se pulsó o se soltó una tecla que aparta el notch.
+    AsideKey(bool),
+    /// Y el botón lateral del ratón, pulsado sobre el notch.
+    AsideButton(bool),
     /// Bloq Mayús tras una pulsación.
     CapsLock(bool),
     /// La distribución de teclado: nombre corto ("SPA") y el suyo ("Spanish").

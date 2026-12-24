@@ -53,6 +53,9 @@ pub fn parse(json: &str) -> Option<AppEvent> {
             wifi: n.get("wifi").and_then(Value::as_str).map(str::to_string),
         });
     }
+    if let Some(a) = v.get("aside") {
+        return a.as_bool().map(AppEvent::AsideButton);
+    }
     if let Some(b) = v.get("brightness") {
         return byte(b).map(AppEvent::Brightness);
     }
@@ -145,6 +148,7 @@ pub fn kind(ev: &AppEvent) -> &'static str {
         AppEvent::Power(_) => "power",
         AppEvent::Bluetooth { .. } => "bluetooth",
         AppEvent::Network { .. } => "network",
+        AppEvent::AsideButton(_) => "aside",
         AppEvent::Brightness(_) => "brightness",
         AppEvent::Resumed => "resume",
         AppEvent::SimAskAutostart => "ask_autostart",

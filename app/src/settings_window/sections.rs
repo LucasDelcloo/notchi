@@ -244,6 +244,8 @@ fn general(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
         s.right_click = CLICKS[i];
     }
 
+    aside(ui, ctl, p, &mut s.aside);
+
     // El idioma de la interfaz (D147): "Sistema" sigue a Rusty Files o a
     // Windows; los nombres de los idiomas van en su propio idioma.
     let rows = p.card(ui, ctl, &[RowKind::Plain]);
@@ -254,6 +256,45 @@ fn general(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
     if let Some(i) = dropdown(ui, ctl, wid("set.language"), slot, &names, at) {
         (s.language_chosen, s.language) = from_choice(i, s.language);
     }
+}
+
+/// Con qué se aparta el notch mientras se mantiene pulsado: dos a la vez.
+fn aside(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, a: &mut notchi_core::step_aside::AsideSettings) {
+    use notchi_core::step_aside::Trigger;
+    let labels = Trigger::ALL.map(|k| match k {
+        Trigger::Off => t!("Nada", "Off"),
+        Trigger::Shift => t!("Mayús", "Shift"),
+        Trigger::Ctrl => "Ctrl",
+        Trigger::Alt => "Alt",
+        Trigger::Back => t!("Botón lateral: atrás", "Side button: back"),
+        Trigger::Forward => t!("Botón lateral: adelante", "Side button: forward"),
+    });
+    let rows = p.card(ui, ctl, &[RowKind::TwoLine, RowKind::Plain]);
+    let sub = t!("Mientras lo mantenga pulsado", "For as long as you hold it");
+    for (r, key, title, sub, k) in [
+        (
+            rows[0],
+            "set.aside.first",
+            t!("Apartar el notch", "Move the notch aside"),
+            Some(sub),
+            &mut a.first,
+        ),
+        (rows[1], "set.aside.second", t!("O con", "Or with"), None, &mut a.second),
+    ] {
+        let slot = row(ui, r, None, title, sub, SEGMENTED_W, ctl.c());
+        let at = Trigger::ALL.iter().position(|t| t == k).unwrap_or(0);
+        if let Some(i) = dropdown(ui, ctl, wid(key), slot, &labels, at) {
+            *k = Trigger::ALL[i];
+        }
+    }
+    p.note(
+        ui,
+        ctl,
+        t!(
+            "Los clics llegan a lo que hay debajo. Una tecla cuenta con el puntero junto al notch, y un botón lateral si se pulsa sobre él. Al soltar, vuelve en cuanto el puntero deja su sitio.",
+            "Clicks reach what is underneath. A key counts while the pointer is near the notch, a side button when you press it on the notch. Once you let go, it returns as soon as the pointer leaves its place."
+        ),
+    );
 }
 
 fn display(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings, displays: &[Display]) {

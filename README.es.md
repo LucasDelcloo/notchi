@@ -133,6 +133,12 @@ Sí. El Esmerilado y el Líquido copian lo que hay detrás del notch y mantienen
 </details>
 
 <details>
+<summary><b>¿Puede apartarse un momento?</b></summary>
+
+Sí. Lleve el puntero hasta él y mantenga **Mayús**, o pulse encima el botón "atrás" del ratón: se queda en una raya y los clics pasan. En Configuración → General hay otras teclas.
+</details>
+
+<details>
 <summary><b>Tapa algo que tengo que pulsar.</b></summary>
 
 Un clic derecho en el notch lo deja en una raya. También puede hacerlo más pequeño en Configuración → Pantalla o llevarlo a otra pantalla. Solo el notch coge el ratón; los clics de alrededor pasan.

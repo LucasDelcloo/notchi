@@ -4,8 +4,8 @@
 //! nada más: así una tecla nunca espera al hilo de UI (un frame pesado, un
 //! menú abierto) y Windows no lo da por colgado. El gancho no guarda, no
 //! cuenta y no anota ninguna tecla: mira si es Bloq Mayús o un modificador
-//! que suelta, se lo dice a su hilo con un mensaje y llama a
-//! `CallNextHookEx` al momento. Nunca se traga una tecla.
+//! que suelta (o el que aparta el notch), se lo dice a su hilo con un mensaje
+//! y llama a `CallNextHookEx` al momento. Nunca se traga una tecla.
 //!
 //! El hilo lee el estado después (un temporizador de 40 ms deja que Windows
 //! procese la pulsación) y manda `AppEvent::CapsLock` o
@@ -15,6 +15,7 @@
 use crate::events::{AppEvent, EventSink};
 use notchi_core::sysnews::{klid_from_hkl, short_lang, KeyEdge, Klid, LayoutWatch};
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 use windows::core::{HSTRING, PCWSTR};
@@ -43,6 +44,10 @@ const WM_LANG: u32 = WM_APP + 21;
 /// ahora, antes del posible cambio (si cambió por otra vía, como la barra de
 /// tareas, también es noticia).
 const WM_LANG_BEFORE: u32 = WM_APP + 22;
+/// Del gancho a su hilo: la tecla que aparta el notch, pulsada (1) o no.
+const WM_ASIDE: u32 = WM_APP + 23;
+/// Las teclas que apartan el notch (`VK_SHIFT`…), 0 si no hay.
+static ASIDE: [AtomicI32; 2] = [AtomicI32::new(0), AtomicI32::new(0)];
 /// El tiempo que se deja a Windows para procesar la pulsación.
 const SETTLE_MS: u32 = 40;
 /// `LOCALE_SISO639LANGNAME2` ("spa", "eng"); windows 0.58 no lo exporta.
@@ -60,6 +65,19 @@ struct Keys {
     caps_timer: usize,
     lang_timer: usize,
     layout: LayoutWatch,
+    aside: bool,
+}
+
+/// Las teclas que apartan el notch, según los ajustes.
+pub fn set_aside_keys(mut keys: impl Iterator<Item = i32>) {
+    for slot in &ASIDE {
+        slot.store(keys.next().unwrap_or(0), Ordering::Relaxed);
+    }
+}
+
+fn is_aside_key(vk: u32) -> bool {
+    let set = |k: &AtomicI32| k.load(Ordering::Relaxed);
+    ASIDE.iter().any(|k| set(k) != 0 && notchi_core::step_aside::same_key(vk, set(k)))
 }
 
 pub struct KeysService {
@@ -139,6 +157,7 @@ fn run(sink: EventSink, ready: mpsc::Sender<windows::core::Result<u32>>) {
                 k.lang_timer = unsafe { SetTimer(HWND::default(), t, SETTLE_MS * 4, None) };
             }),
             WM_LANG_BEFORE => lang_check(&sink),
+            WM_ASIDE => sink.send(AppEvent::AsideKey(msg.wParam.0 != 0)),
             WM_TIMER => {
                 let id = msg.wParam.0;
                 let (caps, lang) = KEYS.with(|k| {
@@ -174,6 +193,15 @@ unsafe extern "system" fn on_key(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         let vk = unsafe { (*(lp.0 as *const KBDLLHOOKSTRUCT)).vkCode };
         let down = matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
         let up = matches!(wp.0 as u32, WM_KEYUP | WM_SYSKEYUP);
+        if (down || up) && is_aside_key(vk) {
+            // Solo los cambios: pulsada, Windows la repite.
+            KEYS.with(|k| {
+                let mut k = k.borrow_mut();
+                if std::mem::replace(&mut k.aside, down) != down {
+                    let _ = unsafe { PostThreadMessageW(k.tid, WM_ASIDE, WPARAM(down as usize), LPARAM(0)) };
+                }
+            });
+        }
         if vk == VK_CAPITAL.0 as u32 && (down || up) {
             KEYS.with(|k| {
                 let mut k = k.borrow_mut();

@@ -97,6 +97,15 @@ pub fn register_classes(island_proc: WndProc, helper_proc: WndProc, settings_pro
     }
 }
 
+/// Con `on`, el ratón no ve la ventana del notch: todo pasa a la de debajo.
+pub fn set_click_through(hwnd: HWND, on: bool) {
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let flag = WS_EX_TRANSPARENT.0 as isize;
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, if on { ex | flag } else { ex & !flag });
+    }
+}
+
 /// El notch: ventana de herramienta sin borde, siempre encima, que no se
 /// activa, por capas con alfa por píxel (sin botón en la barra de tareas,
 /// nunca roba el foco al hacer clic).
