@@ -3,7 +3,7 @@
 
 use super::super::controls::{link_button, Ctl};
 use super::super::Section;
-use crate::ui::{wid, Ui};
+use crate::ui::{wid_n, Ui};
 use notchi_core::defaults::{differ, take};
 use notchi_core::geom::Rect;
 use notchi_core::settings::Settings;
@@ -62,16 +62,17 @@ impl Reset {
     pub fn draw(&mut self, ui: &mut Ui, ctl: &mut Ctl, area: Rect, scroll: f32, section: Section, now: &Settings) -> Option<Settings> {
         let (keys, factory) = (keys(section), Settings::default());
         let changed = differ(keys, now, &factory);
-        // Otra sección, o algo tocado después: ya no hay vuelta atrás.
-        self.undo = self.undo.take().filter(|(s, _)| *s == section && !changed);
+        // Algo tocado después: ya no hay vuelta atrás.
+        self.undo = self.undo.take().filter(|(s, _)| *s != section || !changed);
+        let id = wid_n("set.reset", section as u64);
         let slot = Rect::new(area.right() - PAD - 180.0, 30.0 - scroll, 180.0, 32.0);
         if changed {
-            if link_button(ui, ctl, wid("set.reset"), slot, t!("Restablecer", "Reset section")) {
+            if link_button(ui, ctl, id, slot, t!("Restablecer", "Reset section")) {
                 self.undo = Some((section, now.clone()));
                 return Some(take(keys, &factory, now));
             }
-        } else if let Some((_, before)) = &self.undo {
-            if link_button(ui, ctl, wid("set.reset"), slot, t!("Deshacer", "Undo reset")) {
+        } else if let Some((_, before)) = self.undo.as_ref().filter(|(s, _)| *s == section) {
+            if link_button(ui, ctl, id, slot, t!("Deshacer", "Undo reset")) {
                 return Some(take(keys, before, now));
             }
         }

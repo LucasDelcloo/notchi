@@ -19,6 +19,7 @@ use notchi_core::geom::{Point, Rect};
 use notchi_core::i18n::Text;
 use notchi_core::settings::Settings;
 use notchi_core::settings_layout::clamp_scroll;
+use notchi_core::settings_page::{reading, stack, Glide};
 use notchi_core::settings_theme::{colors, SettingsColors};
 use notchi_core::t;
 use windows::core::{w, Result};
@@ -184,11 +185,14 @@ pub struct SettingsWindow {
     ctl: Ctl,
     /// Los ajustes provisionales del último pintado (D133).
     preview: Option<Settings>,
-    /// Cuánto se ha desplazado el panel derecho (dp).
+    /// Cuánto se ha desplazado la página (dp): todas las secciones del grupo
+    /// de `section`, una debajo de otra.
     scroll: f32,
-    /// El alto del contenido de la sección en el último frame: la rueda se
-    /// acota con él antes de dibujar (D117).
+    /// El alto de la página en el último frame: la rueda se acota con él
+    /// antes de dibujar (D117).
     content_h: f32,
+    /// Hacia dónde se desliza: la sección, y cuánto más abajo de su título.
+    going: Option<(Section, f32, Glide)>,
     /// El botón de restablecer la sección, y lo que hace falta para deshacer.
     reset: sections::reset::Reset,
     /// Los monitores conectados (se releen con `WM_DISPLAYCHANGE`).
@@ -244,6 +248,7 @@ impl SettingsWindow {
             preview: None,
             scroll: 0.0,
             content_h: 0.0,
+            going: None,
             reset: Default::default(),
             displays: displays(),
             devices: Vec::new(),
@@ -563,16 +568,29 @@ impl SettingsWindow {
             VK_LEFT => self.ctl.key = Some(CtlKey::Prev),
             VK_RIGHT => self.ctl.key = Some(CtlKey::Next),
             VK_UP | VK_DOWN if self.ctl.focus.is_none() => {
-                self.section = self.sidebar.step(self.section, k == VK_DOWN);
-                self.scroll = 0.0;
-                self.content_h = 0.0;
-                self.ctl.close_menu();
+                let to = self.sidebar.step(self.section, k == VK_DOWN);
+                self.go_to(to, 0.0);
             }
             _ => return (None, false),
         }
         self.keyboard = true;
         self.invalidate();
         done
+    }
+
+    /// La página va a `to`, `below` más abajo de su título: en la misma, desde
+    /// donde esté; en otra, desde lo alto.
+    fn go_to(&mut self, to: Section, below: f32) {
+        if sidebar::page_of(to) != sidebar::page_of(self.section) {
+            self.scroll = 0.0;
+            self.content_h = 0.0;
+            self.going = None;
+        }
+        self.section = to;
+        self.ctl.close_menu();
+        // Si ya se deslizaba, sigue con la velocidad que lleva.
+        let glide = self.going.map_or(Glide::new(crate::clock::mono()), |(_, _, g)| g);
+        self.going = Some((to, below, glide));
     }
 
     /// Los ajustes provisionales del último pintado: un deslizador del
@@ -594,6 +612,7 @@ impl SettingsWindow {
             let _ = GetClientRect(self.hwnd, &mut rc);
         }
         let (pw, ph) = (rc.right - rc.left, rc.bottom - rc.top);
+        let mut go = None;
         let mut out = None;
         let mut anim = false;
         let mut again = false;
@@ -612,16 +631,9 @@ impl SettingsWindow {
             if let Ok(mut canvas) = self.gfx.begin(full) {
                 let mut ui = Ui::new(&mut canvas, &mut self.input, &mut self.hits, now);
                 self.ctl.begin(c, now, size);
-                let mut section = self.section;
                 draw_window(&mut ui, c, size);
                 let ring = self.keyboard && self.ctl.focus.is_none();
-                self.sidebar.draw(&mut ui, c, size.1, &mut section, ring);
-                if section != self.section {
-                    self.section = section;
-                    self.scroll = 0.0;
-                    self.content_h = 0.0;
-                    self.ctl.close_menu();
-                }
+                go = self.sidebar.draw(&mut ui, c, size.1, self.section, ring).map(|s| (s, 0.0));
                 let page = search::Page {
                     size,
                     settings,
@@ -629,43 +641,52 @@ impl SettingsWindow {
                     devices: &self.devices,
                 };
                 if let Some(to) = self.search.draw(&mut ui, c, &page) {
-                    section = to.section;
-                    self.section = to.section;
-                    self.scroll = to.scroll;
-                    self.content_h = to.content_h;
-                    self.ctl.close_menu();
+                    go = Some((to.section, to.scroll));
                 }
                 let panel = Rect::new(SIDEBAR_W, 0.0, size.0 - SIDEBAR_W, size.1);
                 // Acotada antes de dibujar: si no, una sección que cabe entera
                 // (o el final de una que no) se veía saltar un frame y volver.
                 let wheel = ui.wheel_in(panel);
-                if wheel != 0.0 {
+                let mut scrolled = wheel != 0.0;
+                if scrolled {
                     self.scroll = clamp_scroll(self.scroll - wheel * WHEEL_STEP, self.content_h, size.1);
+                    self.going = None;
                 }
                 ui.c.clip(panel);
-                let (new, content_h) = sections::draw(
-                    &mut ui,
-                    &mut self.ctl,
-                    panel,
-                    self.scroll,
-                    section,
-                    settings,
-                    &self.displays,
-                    &self.devices,
-                );
-                let new = self
-                    .reset
-                    .draw(&mut ui, &mut self.ctl, panel, self.scroll, section, settings)
-                    .or(new);
+                let shown = sidebar::page_of(self.section);
+                // En píxeles enteros: a medias, el texto tiembla al deslizarse.
+                let scroll = (self.scroll * s).round() / s;
+                let mut heights = Vec::with_capacity(shown.len());
+                let mut new = None;
+                for section in shown {
+                    let local = scroll - heights.iter().sum::<f32>();
+                    let (changed, h) = sections::draw(
+                        &mut ui,
+                        &mut self.ctl,
+                        panel,
+                        local,
+                        *section,
+                        settings,
+                        &self.displays,
+                        &self.devices,
+                    );
+                    let reset = self.reset.draw(&mut ui, &mut self.ctl, panel, local, *section, settings);
+                    new = new.or(reset).or(changed);
+                    heights.push(h);
+                }
+                let (tops, content_h) = stack(&heights);
+                let top_of = |s: Section| shown.iter().position(|x| *x == s).map(|i| tops[i]);
                 ui.c.unclip();
                 self.ctl.finish(&mut ui);
-                self.search.draw_lit(&mut ui, c, section, self.scroll);
+                self.search.draw_lit(&mut ui, c, |s| top_of(s).map(|top| scroll - top));
                 // Un deslizador del cristal que se arrastra: la app lo enseña ya (D133).
                 self.preview = self.ctl.preview.take();
                 // Si el foco del teclado cayó fuera de la vista, el panel baja o sube hasta él.
                 let before = self.scroll;
                 if std::mem::take(&mut self.focus_moved) {
                     if let Some(f) = self.ctl.focus_rect {
+                        self.going = None;
+                        scrolled = true;
                         if f.y < 12.0 {
                             self.scroll += f.y - 24.0;
                         } else if f.bottom() > size.1 - 12.0 {
@@ -673,10 +694,29 @@ impl SettingsWindow {
                         }
                     }
                 }
+                if let Some((to, below, glide)) = &mut self.going {
+                    let to = clamp_scroll(top_of(*to).unwrap_or(0.0) + *below, content_h, size.1);
+                    let next = if sidebar::animations() {
+                        glide.step(self.scroll, to, now)
+                    } else {
+                        None
+                    };
+                    self.scroll = next.unwrap_or(to);
+                    if next.is_none() {
+                        self.going = None;
+                    }
+                }
                 self.content_h = content_h;
                 let clamped = clamp_scroll(self.scroll, content_h, size.1);
                 again = clamped != before || ui.repaint_requested();
                 self.scroll = clamped;
+                // Al desplazarla a mano, la lista señala lo que se está leyendo.
+                let at = shown[reading(&tops, content_h, clamped, size.1)];
+                if scrolled && at != self.section {
+                    self.section = at;
+                    self.sidebar.keep_in_view();
+                    again = true;
+                }
                 out = new;
                 anim = ui.anim_requested();
                 let _ = self.gfx.end();
@@ -693,6 +733,10 @@ impl SettingsWindow {
             crate::services::clipboard::set_text(self.hwnd, &t);
         }
         self.input.end_frame();
+        if let Some((to, below)) = go {
+            self.go_to(to, below);
+            again = true;
+        }
         if again {
             self.invalidate();
         }

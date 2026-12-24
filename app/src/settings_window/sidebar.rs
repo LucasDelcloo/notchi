@@ -57,10 +57,16 @@ pub fn label(s: Section) -> &'static str {
     }
 }
 
-/// El grupo de `s`, para encima del título de su página; None si está sola.
+/// El grupo, para encima del título de la primera de su página; None en las
+/// demás, y si está sola.
 pub fn parent(s: Section) -> Option<&'static str> {
-    let (g, _) = place(s);
-    (GROUPS[g].len() > 1).then(|| group_title(g))
+    let (g, i) = place(s);
+    (GROUPS[g].len() > 1 && i == 0).then(|| group_title(g))
+}
+
+/// Las secciones que comparten página con `s`, por orden.
+pub fn page_of(s: Section) -> &'static [Section] {
+    GROUPS[place(s).0]
 }
 
 fn counts() -> [usize; GROUPS.len()] {
@@ -109,15 +115,22 @@ impl Sidebar {
         self.set(place(s).0, open, None);
     }
 
+    /// La elección cambió al desplazar la página: que quede a la vista.
+    pub fn keep_in_view(&mut self) {
+        self.follow = true;
+    }
+
     /// Dibuja la lista en una ventana de alto `h`, con `section` elegida (y
-    /// con el anillo del teclado si `ring`), y la cambia al hacer clic.
-    pub fn draw(&mut self, ui: &mut Ui, c: &SettingsColors, h: f32, section: &mut Section, ring: bool) {
+    /// con el anillo del teclado si `ring`); devuelve a dónde ir si se hizo
+    /// clic, aunque sea la elegida.
+    pub fn draw(&mut self, ui: &mut Ui, c: &SettingsColors, h: f32, section: Section, ring: bool) -> Option<Section> {
+        let mut go = None;
         let now = ui.now;
         let shown = self.folds.map(|f| f.shown(now));
         if self.folds.iter().any(|f| f.moving(now)) {
             ui.request_anim();
         }
-        let at = place(*section);
+        let at = place(section);
         let height = lay_out(&counts(), &shown, 0.0).height;
         let wheel = ui.wheel_in(Rect::new(0.0, 0.0, SIDEBAR_W, h));
         self.scroll = clamp_scroll(self.scroll - wheel * super::WHEEL_STEP, height, h);
@@ -143,11 +156,11 @@ impl Sidebar {
                 let ready = shown[g] >= 1.0 && row.rect.bottom() > list.y;
                 let id = wid_n("set.sec", s as u64);
                 let resp = ready.then(|| ui.interact(id, row.rect, CursorKind::Hand));
-                mark(ui, c, row.rect, s == *section, resp.is_some_and(|r| r.hovered));
-                let ink = if s == *section { c.text } else { c.text2 };
+                mark(ui, c, row.rect, s == section, resp.is_some_and(|r| r.hovered));
+                let ink = if s == section { c.text } else { c.text2 };
                 text(ui, label(s), row.rect, 12.0, 8.0, 13.0, ink);
                 if resp.is_some_and(|r| r.clicked) {
-                    *section = s;
+                    go = Some(s);
                 }
             }
             ui.c.unclip();
@@ -167,21 +180,24 @@ impl Sidebar {
                 chevron(ui, Point::new(r.right() - 18.0, r.center().y), shown[g], c.text2);
             }
             if resp.is_some_and(|r| r.clicked) {
-                if more {
+                // En otra página, primero se va a ella; en esta, se recoge.
+                let elsewhere = at.0 != g;
+                if more && !(elsewhere && open) {
                     self.set(g, !open, animations().then_some(now));
                     ui.request_anim();
                 }
-                if at.0 != g && !open {
-                    *section = sections[0];
+                if elsewhere {
+                    go = Some(sections[0]);
                 }
             }
         }
         if ring {
-            if let Some(r) = tree.row_of(place(*section)) {
+            if let Some(r) = tree.row_of(at) {
                 ui.c.stroke_rrect(r.inset(-1.0, -1.0), 5.0, c.text, 2.0);
             }
         }
         ui.c.unclip();
+        go
     }
 }
 
@@ -210,7 +226,7 @@ fn chevron(ui: &mut Ui, at: Point, open: f32, ink: Color) {
 }
 
 /// "Efectos de animación" de Windows.
-fn animations() -> bool {
+pub fn animations() -> bool {
     let mut on = BOOL(1);
     unsafe {
         let _ = SystemParametersInfoW(
@@ -245,7 +261,9 @@ mod tests {
                 assert_ne!(label(*a), label(*b));
             }
         }
-        assert_eq!(parent(Section::Water), Some("Pages"));
+        assert_eq!(parent(Section::Pages), Some("Pages"));
+        assert_eq!(parent(Section::Water), None, "ya lo dice la primera");
+        assert!(page_of(Section::Water).contains(&Section::Pages));
         assert_eq!(parent(Section::About), None);
     }
 }

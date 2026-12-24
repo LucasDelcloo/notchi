@@ -22,8 +22,9 @@ use std::cell::RefCell;
 const MAX_CHARS: usize = 40;
 /// Alto de un resultado, con su hueco.
 const ITEM_H: f32 = 46.0;
-/// Lo que se queda marcada la fila encontrada, y lo que tarda en irse (s).
-const LIT_S: f64 = 1.0;
+/// Lo que se queda marcada la fila encontrada, contando lo que la página
+/// tarda en llegar, y lo que tarda en irse (s).
+const LIT_S: f64 = 1.5;
 const LIT_OUT_S: f64 = 0.4;
 
 struct Noted {
@@ -65,11 +66,10 @@ pub struct Page<'a> {
     pub devices: &'a [notchi_core::devices::Device],
 }
 
-/// A dónde ir: la sección, su desplazamiento y el alto de su contenido.
+/// A dónde ir: la sección, y cuánto más abajo de su título.
 pub struct Jump {
     pub section: Section,
     pub scroll: f32,
-    pub content_h: f32,
 }
 
 #[derive(Default)]
@@ -191,7 +191,6 @@ impl Search {
         Some(Jump {
             section,
             scroll: clamp_scroll(f.rect.y - page.size.1 * 0.3, f.content_h, page.size.1),
-            content_h: f.content_h,
         })
     }
 
@@ -281,14 +280,15 @@ impl Search {
         self.cursor = self.cursor.min(self.found.len().saturating_sub(1));
     }
 
-    /// La marca de la fila encontrada, sobre el panel desplazado `scroll`.
-    pub fn draw_lit(&mut self, ui: &mut Ui, c: &SettingsColors, section: Section, scroll: f32) {
+    /// La marca de la fila encontrada; `scroll` dice cuánto se ha desplazado
+    /// su sección, si está en la página.
+    pub fn draw_lit(&mut self, ui: &mut Ui, c: &SettingsColors, scroll: impl FnOnce(Section) -> Option<f32>) {
         let Some((at, r, t0)) = self.lit else { return };
         let left = 1.0 - ((ui.now - t0 - LIT_S) / LIT_OUT_S).clamp(0.0, 1.0) as f32;
-        if at != section || left <= 0.0 {
+        let Some(scroll) = scroll(at).filter(|_| left > 0.0) else {
             self.lit = None;
             return;
-        }
+        };
         let r = r.offset(0.0, -scroll);
         ui.c.fill_rrect(r, 8.0, c.selected.with_alpha(0.12 * left));
         ui.c.stroke_rrect(r, 8.0, c.selected.with_alpha(left), 2.0);
