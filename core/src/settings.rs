@@ -4,6 +4,7 @@
 //! archivo, D103) y un saneado que acota lo que esté fuera de rango, para que
 //! un archivo editado a mano nunca rompa la app.
 
+use crate::agent_hooks::Helper;
 use crate::glass_prefs::GlassPrefs;
 use crate::todo::lenient;
 use serde::{Deserialize, Serialize};
@@ -81,6 +82,103 @@ pub enum MascotKind {
     Pixel,
     /// Un fantasma.
     Buh,
+}
+
+/// De qué color es.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MascotTint {
+    /// Los suyos de siempre.
+    #[default]
+    Own,
+    White,
+    Orange,
+    Yellow,
+    Green,
+    Blue,
+    Purple,
+    Pink,
+}
+
+pub const MASCOT_NAME_MAX: usize = 16;
+
+/// Una mascota: cuál, de qué color y cómo se llama.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MascotLook {
+    #[serde(deserialize_with = "lenient")]
+    pub kind: MascotKind,
+    #[serde(deserialize_with = "lenient")]
+    pub tint: MascotTint,
+    /// Vacío: no tiene. Los espacios de los lados se quitan al enseñarlo.
+    #[serde(deserialize_with = "lenient")]
+    pub name: String,
+}
+
+/// La de un ayudante de IA. Apagada, se guarda para cuando se encienda.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentMascot {
+    #[serde(deserialize_with = "lenient")]
+    pub on: bool,
+    #[serde(flatten)]
+    pub look: MascotLook,
+}
+
+/// La mascota propia de cada ayudante, si tiene.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentMascots {
+    #[serde(deserialize_with = "lenient")]
+    claude: Option<AgentMascot>,
+    #[serde(deserialize_with = "lenient")]
+    codex: Option<AgentMascot>,
+    #[serde(deserialize_with = "lenient")]
+    cursor: Option<AgentMascot>,
+    #[serde(deserialize_with = "lenient")]
+    copilot: Option<AgentMascot>,
+    #[serde(deserialize_with = "lenient")]
+    antigravity: Option<AgentMascot>,
+}
+
+impl AgentMascots {
+    pub fn get(&self, h: Helper) -> Option<&MascotLook> {
+        let own = match h {
+            Helper::Claude => &self.claude,
+            Helper::Codex => &self.codex,
+            Helper::Cursor => &self.cursor,
+            Helper::Copilot => &self.copilot,
+            Helper::Antigravity => &self.antigravity,
+        };
+        own.as_ref().filter(|m| m.on).map(|m| &m.look)
+    }
+
+    pub fn at(&mut self, h: Helper) -> &mut Option<AgentMascot> {
+        match h {
+            Helper::Claude => &mut self.claude,
+            Helper::Codex => &mut self.codex,
+            Helper::Cursor => &mut self.cursor,
+            Helper::Copilot => &mut self.copilot,
+            Helper::Antigravity => &mut self.antigravity,
+        }
+    }
+
+    /// La enciende o la apaga. La primera vez es como la de todo, con un
+    /// color que ya la distinga.
+    pub fn turn(&mut self, h: Helper, on: bool, kind: MascotKind) {
+        let tint = match h {
+            Helper::Claude => MascotTint::Orange,
+            Helper::Codex => MascotTint::White,
+            Helper::Cursor => MascotTint::Purple,
+            Helper::Copilot => MascotTint::Green,
+            Helper::Antigravity => MascotTint::Blue,
+        };
+        let look = MascotLook {
+            kind,
+            tint,
+            name: String::new(),
+        };
+        self.at(h).get_or_insert(AgentMascot { on, look }).on = on;
+    }
 }
 
 /// Cuánto se deja ver la mascota mientras se usa el PC.
@@ -577,6 +675,13 @@ pub struct Settings {
     #[serde(deserialize_with = "lenient")]
     pub mascot_kind: MascotKind,
     #[serde(deserialize_with = "lenient")]
+    pub mascot_tint: MascotTint,
+    #[serde(deserialize_with = "lenient")]
+    pub mascot_name: String,
+    /// Las de los ayudantes de IA que tienen la suya.
+    #[serde(deserialize_with = "lenient")]
+    pub agent_mascots: AgentMascots,
+    #[serde(deserialize_with = "lenient")]
     pub mascot_mood: MascotMood,
     /// Pedir letras a LRCLIB (la única conexión de la app).
     #[serde(deserialize_with = "or_bool::<_, true>")]
@@ -646,6 +751,9 @@ impl Default for Settings {
             right_click: RightClick::Minimal,
             mascot_after_s: 90,
             mascot_kind: MascotKind::Bolitas,
+            mascot_tint: MascotTint::Own,
+            mascot_name: String::new(),
+            agent_mascots: AgentMascots::default(),
             mascot_mood: MascotMood::Quiet,
             lyrics_online: true,
             equalizer: true,
@@ -776,7 +884,23 @@ impl Settings {
 
     /// Acota lo que esté fuera de rango y fija la versión del esquema
     /// (spec de ajustes, 5.4; D103).
+    /// La mascota de un ayudante; `None`, o si no tiene la suya, la de todo.
+    pub fn mascot_look(&self, h: Option<Helper>) -> MascotLook {
+        h.and_then(|h| self.agent_mascots.get(h)).cloned().unwrap_or_else(|| MascotLook {
+            kind: self.mascot_kind,
+            tint: self.mascot_tint,
+            name: self.mascot_name.clone(),
+        })
+    }
+
     pub fn sanitized(mut self) -> Self {
+        let short = |s: &str| s.chars().filter(|c| !c.is_control()).take(MASCOT_NAME_MAX).collect();
+        self.mascot_name = short(&self.mascot_name);
+        for h in Helper::ALL {
+            if let Some(m) = self.agent_mascots.at(h) {
+                m.look.name = short(&m.look.name);
+            }
+        }
         // Hasta la v3 el cristal sacaba el notch de las capturas por su
         // cuenta; desde la v4 lo decide el interruptor (D118).
         if self.settings_version < 4 && self.style.is_glass() {
@@ -1184,6 +1308,34 @@ b	c"
         assert_eq!(kind("{}"), MascotKind::Bolitas);
         assert_eq!(kind(r#"{"mascot_kind":"Michi"}"#), MascotKind::Michi);
         assert_eq!(kind(r#"{"mascot_kind":"Dragon"}"#), MascotKind::Bolitas, "de una versión más nueva");
+    }
+
+    #[test]
+    fn a_helper_without_its_own_mascot_gets_the_one_for_everything() {
+        let mut s = Settings {
+            mascot_kind: MascotKind::Pixel,
+            mascot_name: "Pip".into(),
+            ..Settings::default()
+        };
+        assert_eq!(s.mascot_look(Some(Helper::Claude)), s.mascot_look(None));
+        s.agent_mascots.turn(Helper::Claude, true, s.mascot_kind);
+        let own = s.mascot_look(Some(Helper::Claude));
+        assert_eq!((own.kind, own.tint, own.name.as_str()), (MascotKind::Pixel, MascotTint::Orange, ""));
+        s.agent_mascots.at(Helper::Claude).as_mut().unwrap().look.name = "Clem\n and a very long name".into();
+        s = s.sanitized();
+        assert_eq!(s.mascot_look(Some(Helper::Claude)).name, "Clem and a very ");
+        assert_eq!(s.mascot_look(Some(Helper::Codex)).name, "Pip");
+        // Apagada se guarda.
+        s.agent_mascots.turn(Helper::Claude, false, MascotKind::Bolitas);
+        assert_eq!(s.mascot_look(Some(Helper::Claude)).name, "Pip");
+        let mut back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+        back.agent_mascots.turn(Helper::Claude, true, MascotKind::Bolitas);
+        assert_eq!(back.mascot_look(Some(Helper::Claude)).kind, MascotKind::Pixel);
+        let odd = r#"{"mascot_tint":"Plaid","agent_mascots":{"claude":3,"codex":{"on":true,"tint":"Plaid","kind":"Buh"}}}"#;
+        let odd: Settings = serde_json::from_str(odd).unwrap();
+        assert_eq!((odd.mascot_tint, odd.agent_mascots.get(Helper::Claude)), (MascotTint::Own, None));
+        assert_eq!(odd.mascot_look(Some(Helper::Codex)).kind, MascotKind::Buh);
     }
 
     #[test]

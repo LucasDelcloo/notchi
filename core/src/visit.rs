@@ -4,6 +4,7 @@
 //! hay nada que mover ni temporizador en marcha.
 
 use crate::agent::Act;
+use crate::agent_hooks::Helper;
 use crate::mascot::{ducking, hops, rising, Extra, Pose, DUCK_S, ENTER_S, MORPH_S};
 use crate::settings::MascotMood;
 
@@ -264,6 +265,8 @@ fn smooth(t: f32) -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Visit {
     pub moment: Moment,
+    /// El ayudante de IA que la manda, si tiene mascota propia.
+    pub who: Option<Helper>,
     t0: f64,
     until: f64,
     /// La visita que interrumpió, por dónde iba y lo escondida que estaba:
@@ -284,6 +287,7 @@ impl Visit {
         let t0 = now + if enters { ENTER_S } else { 0.0 };
         Self {
             moment,
+            who: None,
             t0,
             until: t0 + moment.secs() + if leaves { DUCK_S } else { 0.0 },
             before: None,
@@ -336,8 +340,10 @@ impl Visit {
 pub struct Visits {
     /// La mascota ya se ve, en reposo: las visitas ni llegan ni se van.
     pub here: bool,
+    /// De qué ayudante es la próxima: la de otro no sigue desde su cara.
+    pub who: Option<Helper>,
     showing: Option<Visit>,
-    waiting: Option<(Moment, f64)>,
+    waiting: Option<(Moment, Option<Helper>, f64)>,
     pets: Vec<f64>,
     last_music: Option<f64>,
     last_work: Option<(Act, f64)>,
@@ -352,7 +358,7 @@ impl Visits {
             return false;
         }
         self.last_work = Some((act, now));
-        self.showing = Some(Visit::new(Moment::Work(act), now, self.here));
+        self.showing = Some(self.visit(Moment::Work(act), now));
         true
     }
 
@@ -360,6 +366,10 @@ impl Visits {
     /// `true` si cambia algo.
     pub fn stay(&mut self, act: Act, now: f64) -> bool {
         let moment = Moment::Work(act);
+        if self.showing.is_some_and(|v| v.stays() && v.who != self.who) {
+            // Trabaja otro: esta se agacha, y al irse sale la suya.
+            return self.release(now);
+        }
         if !WORKS.contains(&act) || self.showing.is_some_and(|v| !v.stays() || v.moment == moment) {
             return false;
         }
@@ -382,11 +392,19 @@ impl Visits {
         }
     }
 
+    fn visit(&self, moment: Moment, now: f64) -> Visit {
+        Visit {
+            who: self.who,
+            ..Visit::new(moment, now, self.here)
+        }
+    }
+
     /// Una visita que sigue desde la cara de la que se ve.
     fn next(&self, moment: Moment, now: f64) -> Visit {
-        let new = Visit::new(moment, now, self.here);
+        let new = self.visit(moment, now);
         match self.showing {
             Some(v) => Visit {
+                who: v.who,
                 before: Some((v.moment, (now - v.t0).max(0.0), v.hidden(now))),
                 t0: now,
                 ..new
@@ -412,10 +430,10 @@ impl Visits {
             self.last_music = Some(now);
         }
         if free {
-            self.showing = Some(Visit::new(m, now, self.here));
+            self.showing = Some(self.visit(m, now));
             self.waiting = None;
         } else {
-            self.waiting = Some((m, now + WAIT_S));
+            self.waiting = Some((m, self.who, now + WAIT_S));
         }
         free
     }
@@ -423,8 +441,11 @@ impl Visits {
     /// El notch quedó libre: sale la que esperaba, si no es tarde.
     pub fn now_free(&mut self, now: f64) -> bool {
         match self.waiting.take() {
-            Some((m, until)) if now < until => {
-                self.showing = Some(Visit::new(m, now, self.here));
+            Some((m, who, until)) if now < until => {
+                self.showing = Some(Visit {
+                    who,
+                    ..Visit::new(m, now, self.here && who.is_none())
+                });
                 true
             }
             _ => false,
@@ -678,6 +699,33 @@ mod tests {
         v.stay(Act::Read, 1000.0);
         v.hurry(1001.0);
         assert!(v.tick(1001.0 + HOVER_S));
+    }
+
+    #[test]
+    fn the_mascot_of_another_helper_waits_for_this_one_to_leave() {
+        let mut v = Visits {
+            who: Some(Helper::Claude),
+            ..Visits::default()
+        };
+        assert!(v.stay(Act::Read, 0.0));
+        v.who = Some(Helper::Codex);
+        assert!(v.stay(Act::Read, 10.0), "se agacha");
+        assert!(!v.stay(Act::Read, 10.1));
+        assert_eq!(v.showing().unwrap().who, Some(Helper::Claude));
+        assert!(v.tick(10.0 + DUCK_S) && v.stay(Act::Read, 11.0));
+        let codex = v.showing().unwrap();
+        assert_eq!((codex.who, codex.pose(11.0, (0.0, 0.0)).hidden), (Some(Helper::Codex), 1.0));
+        // La caricia es para la que está.
+        v.who = None;
+        v.pet(12.0);
+        assert_eq!(v.showing().unwrap().who, Some(Helper::Codex));
+        // Y la que esperó su turno sigue siendo de quien la mandó.
+        let mut v = Visits::default();
+        v.who = Some(Helper::Cursor);
+        v.offer(Moment::Proud, Normal, false, 0.0);
+        v.who = None;
+        assert!(v.now_free(1.0));
+        assert_eq!(v.showing().unwrap().who, Some(Helper::Cursor));
     }
 
     #[test]

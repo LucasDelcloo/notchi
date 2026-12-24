@@ -365,11 +365,16 @@ impl Agents {
     /// Lo que hace el que espera al usuario; si ninguno, el que se sigue, y
     /// si ya acabó, el que se movió el último.
     pub fn doing(&self, now: f64) -> Option<Act> {
+        self.leading(now).map(|(_, act)| act)
+    }
+
+    /// Lo mismo, y quién es.
+    pub fn leading(&self, now: f64) -> Option<(&str, Act)> {
         let live = || self.works.iter().filter(|w| now - w.last < LOST_S);
         let waits = live().find(|w| w.act == Act::Wait);
         let lead = || live().find(|w| Some(w.session) == self.lead);
         let last = || live().max_by(|a, b| a.last.total_cmp(&b.last));
-        waits.or_else(lead).or_else(last).map(|w| w.act)
+        waits.or_else(lead).or_else(last).map(|w| (w.who.as_str(), w.act))
     }
 }
 
@@ -583,6 +588,8 @@ mod tests {
         a.on(&sig(1, Act::Read), 0.0, &cfg);
         a.on(&sig(2, Act::Write), 5.0, &cfg);
         assert_eq!(a.doing(6.0), Some(Act::Read), "se sigue al primero");
+        let who = a.leading(6.0).map(|(who, _)| crate::agent_hooks::Helper::of(who));
+        assert_eq!(who, Some(Some(crate::agent_hooks::Helper::Claude)));
         a.on(&sig(1, Act::Gone), 7.0, &cfg);
         assert_eq!(a.doing(8.0), Some(Act::Write));
         assert_eq!(a.doing(LOST_S + 5.0), None);

@@ -11,7 +11,7 @@ use crate::icons::Icon;
 use crate::ui::Ui;
 use notchi_core::geom::{palette, Color, Point, Rect};
 use notchi_core::mascot::{Extra, Pose};
-use notchi_core::settings::MascotKind;
+use notchi_core::settings::{MascotKind, MascotLook, MascotTint};
 use notchi_core::svgpath::Seg;
 use windows::Foundation::Numerics::Matrix3x2;
 
@@ -153,23 +153,46 @@ fn draw_brow(ui: &mut Ui, at: Point, side: f32, ink: Color, k: f32) {
 
 thread_local! {
     /// La que eligió el usuario.
-    static CHOSEN: Cell<MascotKind> = const { Cell::new(MascotKind::Bolitas) };
+    static CHOSEN: Cell<(MascotKind, MascotTint)> = const { Cell::new((MascotKind::Bolitas, MascotTint::Own)) };
 }
 
 /// Cuál es la mascota. Se dice una vez por fotograma y no a cada uno que la
 /// dibuja (el notch, un aviso): no tienen por qué saber que hay varias.
-pub fn choose(kind: MascotKind) {
-    CHOSEN.set(kind);
+pub fn choose(look: &MascotLook) {
+    CHOSEN.set((look.kind, look.tint));
+}
+
+/// El color; `None`, los suyos de siempre.
+pub fn tint_color(tint: MascotTint) -> Option<Color> {
+    Some(match tint {
+        MascotTint::Own => return None,
+        MascotTint::White => Color::white(0.96),
+        MascotTint::Orange => Color::hex(0xFF8A3D),
+        MascotTint::Yellow => Color::hex(0xFFD24A),
+        MascotTint::Green => Color::hex(0x4FD582),
+        MascotTint::Blue => Color::hex(0x5AAEFF),
+        MascotTint::Purple => Color::hex(0xB28DFF),
+        MascotTint::Pink => Color::hex(0xFF85BC),
+    })
+}
+
+/// Los mofletes: sobre un color parecido al suyo, más oscuros.
+fn blush(tint: MascotTint) -> Color {
+    match tint {
+        MascotTint::Orange | MascotTint::Pink => Color::hex(0xD63A2B),
+        _ => palette::FOCUS,
+    }
 }
 
 /// Dibuja a la mascota ladeada y estirada como diga `pose`. Se estira desde
 /// la barbilla: lo que pesa se queda abajo.
 pub fn draw_mascot(ui: &mut Ui, body: Rect, pose: Pose) {
-    draw_kind(ui, body, pose, CHOSEN.get());
+    let (kind, tint) = CHOSEN.get();
+    draw_look(ui, body, pose, kind, tint);
 }
 
 /// Como `draw_mascot`, con la que se diga (las miniaturas de los ajustes).
-pub fn draw_kind(ui: &mut Ui, body: Rect, pose: Pose, kind: MascotKind) {
+pub fn draw_look(ui: &mut Ui, body: Rect, pose: Pose, kind: MascotKind, tint: MascotTint) {
     if let Some((extra, t)) = pose.extra {
         draw_extra(ui, body.center(), extra, t, pose.hidden);
     }
@@ -178,16 +201,16 @@ pub fn draw_kind(ui: &mut Ui, body: Rect, pose: Pose, kind: MascotKind) {
         ui.c.clip(body);
         let hide = if kind == MascotKind::Bolitas { HIDE } else { HIDE_TALL };
         let low = body.offset(0.0, hide * body.h * pose.hidden);
-        draw_turned(ui, low, pose, kind);
+        draw_turned(ui, low, pose, kind, tint);
         ui.c.unclip();
     } else {
-        draw_turned(ui, body, pose, kind);
+        draw_turned(ui, body, pose, kind, tint);
     }
 }
 
-fn draw_turned(ui: &mut Ui, body: Rect, pose: Pose, kind: MascotKind) {
+fn draw_turned(ui: &mut Ui, body: Rect, pose: Pose, kind: MascotKind, tint: MascotTint) {
     if pose.tilt == 0.0 && pose.stretch == 0.0 {
-        return draw_face(ui, body, pose, kind);
+        return draw_face(ui, body, pose, kind, tint);
     }
     let prev = ui.c.save_transform();
     let base = Point::new(body.center().x + pose.sway, body.center().y + CHEEK_DY + 2.0);
@@ -202,17 +225,17 @@ fn draw_turned(ui: &mut Ui, body: Rect, pose: Pose, kind: MascotKind) {
         M32: base.y - base.x * sx * sin - base.y * sy * cos,
     };
     ui.c.restore_transform(turn * prev);
-    draw_face(ui, body, pose, kind);
+    draw_face(ui, body, pose, kind, tint);
     ui.c.restore_transform(prev);
 }
 
-fn draw_face(ui: &mut Ui, body: Rect, pose: Pose, kind: MascotKind) {
+fn draw_face(ui: &mut Ui, body: Rect, pose: Pose, kind: MascotKind, tint: MascotTint) {
     let c = Point::new(body.center().x + pose.sway, body.center().y + pose.bob);
     match kind {
-        MascotKind::Bolitas => draw_bolitas(ui, c, pose),
-        MascotKind::Michi => draw_michi(ui, c, pose),
-        MascotKind::Pixel => draw_pixel(ui, c, pose),
-        MascotKind::Buh => draw_buh(ui, c, pose),
+        MascotKind::Bolitas => draw_bolitas(ui, c, pose, tint),
+        MascotKind::Michi => draw_michi(ui, c, pose, tint),
+        MascotKind::Pixel => draw_pixel(ui, c, pose, tint),
+        MascotKind::Buh => draw_buh(ui, c, pose, tint),
     }
     if pose.asleep > 0.99 {
         let st = TextStyle::new(8.0).color(Color::white(0.6));
@@ -220,14 +243,14 @@ fn draw_face(ui: &mut Ui, body: Rect, pose: Pose, kind: MascotKind) {
     }
 }
 
-fn draw_bolitas(ui: &mut Ui, c: Point, pose: Pose) {
+fn draw_bolitas(ui: &mut Ui, c: Point, pose: Pose, tint: MascotTint) {
     let cy = c.y - 1.0;
     let (open, bend) = pose.lids();
-    let white = Color::white(0.96);
+    let white = tint_color(tint).unwrap_or(Color::white(0.96));
     for side in [-1.0f32, 1.0] {
         let ex = c.x + side * EYE_DX;
         if pose.brow > 0.0 {
-            let ink = white.with_alpha(0.96 * pose.brow);
+            let ink = white.with_alpha(white.a * pose.brow);
             draw_brow(ui, Point::new(ex, cy - EYE_R - 2.0), side, ink, 1.0);
         }
         if let Some(turns) = pose.spin.filter(|_| open < 0.15) {
@@ -246,7 +269,7 @@ fn draw_bolitas(ui: &mut Ui, c: Point, pose: Pose) {
             }
         }
         let cheek = Rect::from_center(Point::new(c.x + side * CHEEK_DX, cy + CHEEK_DY), CHEEK_W, CHEEK_H);
-        ui.c.fill_rrect(cheek, CHEEK_H / 2.0, palette::FOCUS.with_alpha(pose.cheeks));
+        ui.c.fill_rrect(cheek, CHEEK_H / 2.0, blush(tint).with_alpha(pose.cheeks));
     }
     if pose.mouth > 0.05 {
         let (w, h) = (MOUTH_W * (0.6 + 0.4 * pose.mouth), MOUTH_H * pose.mouth);
@@ -256,11 +279,16 @@ fn draw_bolitas(ui: &mut Ui, c: Point, pose: Pose) {
 
 /// Michi, la gata: ojos ámbar con la pupila en raya, que se le abre del
 /// susto, y orejas que van hacia donde mira y caen al dormir.
-fn draw_michi(ui: &mut Ui, c: Point, pose: Pose) {
+fn draw_michi(ui: &mut Ui, c: Point, pose: Pose, tint: MascotTint) {
     const EYE: f32 = 4.9;
     let cy = c.y + 2.2;
     let (open, bend) = pose.lids();
-    let (white, amber) = (Color::white(0.96), Color::hex(0xFFC857));
+    let white = tint_color(tint).unwrap_or(Color::white(0.96));
+    // Con el pelaje de un color cálido, los ojos ámbar no se verían.
+    let amber = match tint {
+        MascotTint::Orange | MascotTint::Yellow => Color::hex(0xA8E05F),
+        _ => Color::hex(0xFFC857),
+    };
     let turned = pose.look * 1.2;
     for side in [-1.0f32, 1.0] {
         let ear = |inner: f32, outer: f32, tip: f32, base: f32| {
@@ -276,7 +304,7 @@ fn draw_michi(ui: &mut Ui, c: Point, pose: Pose) {
             ]
         };
         ui.c.path(&ear(6.0, 18.5, 13.8, 6.4), Some(white), Some((white, 0.8)));
-        ui.c.path(&ear(10.0, 16.6, 11.0, 7.0), Some(palette::FOCUS.with_alpha(0.85)), None);
+        ui.c.path(&ear(10.0, 16.6, 11.0, 7.0), Some(blush(tint).with_alpha(0.85)), None);
         let ex = c.x + side * 9.8;
         let eye = Point::new(ex, cy + 0.6);
         if pose.brow > 0.0 {
@@ -325,11 +353,11 @@ fn draw_michi(ui: &mut Ui, c: Point, pose: Pose) {
 
 /// Pixel, el robot: los ojos son la pantalla, y la luz de la antena dice lo
 /// que hay.
-fn draw_pixel(ui: &mut Ui, c: Point, pose: Pose) {
+fn draw_pixel(ui: &mut Ui, c: Point, pose: Pose, tint: MascotTint) {
     let cy = c.y + 1.6;
     let (open, bend) = pose.lids();
-    let white = Color::white(0.92);
-    let screen = Color::hex(0x64D2FF);
+    let white = tint_color(tint).unwrap_or(Color::white(0.92));
+    let screen = tint_color(tint).unwrap_or(Color::hex(0x64D2FF));
     let head = Rect::from_center(Point::new(c.x, cy), 42.0, 18.0);
     ui.c.stroke_rrect(head, 6.0, white, 1.6);
     let light = match pose.extra {
@@ -366,7 +394,7 @@ fn draw_pixel(ui: &mut Ui, c: Point, pose: Pose) {
             ui.c.fill_rrect(at, (at.h / 2.0).min(2.2), ink);
         }
         let bolt = Rect::from_center(Point::new(c.x + side * 23.6, cy), 2.6, 7.0);
-        ui.c.fill_rrect(bolt, 1.3, palette::FOCUS.with_alpha(pose.cheeks));
+        ui.c.fill_rrect(bolt, 1.3, blush(tint).with_alpha(pose.cheeks));
     }
     let talk = Rect::from_center(
         Point::new(c.x + pose.look, cy + 5.9),
@@ -377,7 +405,7 @@ fn draw_pixel(ui: &mut Ui, c: Point, pose: Pose) {
 }
 
 /// Buh, el fantasma: todo él es la cara.
-fn draw_buh(ui: &mut Ui, c: Point, pose: Pose) {
+fn draw_buh(ui: &mut Ui, c: Point, pose: Pose, tint: MascotTint) {
     const HALF: f32 = 12.0;
     let cy = c.y + 0.4;
     let (open, bend) = pose.lids();
@@ -396,7 +424,7 @@ fn draw_buh(ui: &mut Ui, c: Point, pose: Pose) {
         sheet.push(Seg::QuadTo(from - 4.0, bottom - 5.5, from - 8.0, bottom));
     }
     sheet.push(Seg::Close);
-    let white = Color::white(0.96);
+    let white = tint_color(tint).unwrap_or(Color::white(0.96));
     ui.c.path(&sheet, Some(white), Some((white, 1.0)));
     let dark = Color::black(1.0);
     let face = Point::new(c.x + pose.look * 2.6, cy - 2.4 + pose.look_y * 1.8);
@@ -415,7 +443,7 @@ fn draw_buh(ui: &mut Ui, c: Point, pose: Pose) {
             ui.c.fill_rrect(at, at.w.min(at.h) / 2.0, dark);
         }
         let cheek = Rect::from_center(Point::new(face.x + side * 7.4, face.y + 4.6), 3.6, 2.2);
-        ui.c.fill_rrect(cheek, 1.1, palette::FOCUS.with_alpha(pose.cheeks));
+        ui.c.fill_rrect(cheek, 1.1, blush(tint).with_alpha(pose.cheeks));
     }
     // Siempre tiene la boca un poco abierta: es lo que hace un fantasma.
     let (w, h) = (2.6 + 1.6 * pose.mouth, 2.0 + 3.4 * pose.mouth);

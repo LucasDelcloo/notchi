@@ -39,6 +39,11 @@ const WAITS: &str = "permission_prompt|elicitation_dialog|elicitation_url_dialog
 impl Helper {
     pub const ALL: [Helper; 5] = [Helper::Claude, Helper::Codex, Helper::Cursor, Helper::Copilot, Helper::Antigravity];
 
+    /// El de un aviso, que lleva su `id` con mayúscula.
+    pub fn of(who: &str) -> Option<Helper> {
+        Helper::ALL.into_iter().find(|h| h.id().eq_ignore_ascii_case(who))
+    }
+
     /// Lo que va detrás de `--agent`.
     pub fn id(self) -> &'static str {
         match self {

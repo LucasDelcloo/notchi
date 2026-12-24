@@ -20,6 +20,7 @@ use crate::ui::{map_key, CursorKind, Hit, Input, KeyInput, MouseButton, Ui};
 use crate::window::{self, FrameClock, FrameTick, MonitorInfo};
 use crate::{autostart, dragdrop, paths, shell, sim};
 use notchi_core::activity::{arrive, HudTag, Incoming, Showing, Verdict};
+use notchi_core::agent_hooks::Helper;
 use notchi_core::alerts::{next_alert, Alert, TaskAlerts};
 use notchi_core::datetime::Date;
 use notchi_core::datetime::LocalDateTime;
@@ -1077,6 +1078,9 @@ impl App {
                     }
                     self.hover.force_close();
                     self.sync_hover_timer();
+                    if self.st.visits.showing().is_none() {
+                        self.visits_by(None);
+                    }
                     self.st.visits.pet(clock::mono());
                     self.arm_visit();
                 } else if !self.expanded && !self.dbl_press {
@@ -3230,9 +3234,18 @@ impl App {
         }
         if !new.mascot {
             self.st.visits.clear();
-        } else if (old.mascot_mood, old.mascot_kind) != (new.mascot_mood, new.mascot_kind) {
+        } else {
             // Viene a saludar: se ve lo que se acaba de elegir.
-            self.offer_visit(Moment::Petted);
+            let face = |s: &Settings, h| {
+                let look = s.mascot_look(h);
+                (look.kind, look.tint)
+            };
+            let own = |h: &Helper| new.agent_mascots.get(*h).is_some() && face(&old, Some(*h)) != face(&new, Some(*h));
+            if (old.mascot_mood, face(&old, None)) != (new.mascot_mood, face(&new, None)) {
+                self.offer_visit(Moment::Petted);
+            } else if let Some(h) = Helper::ALL.into_iter().find(own) {
+                self.offer_visit_of(Some(h), Moment::Petted);
+            }
         }
         if old.follow_rusty_skin != new.follow_rusty_skin {
             self.refresh_skin();
@@ -3447,11 +3460,16 @@ impl App {
 
     /// Pasó algo que puede traer a la mascota.
     fn offer_visit(&mut self, m: Moment) {
+        self.offer_visit_of(None, m);
+    }
+
+    /// Lo mismo, con la mascota de un ayudante.
+    fn offer_visit_of(&mut self, who: Option<Helper>, m: Moment) {
         if !self.st.settings.mascot {
             return;
         }
         let free = self.free_for_visit();
-        self.st.visits.here = self.st.mascot.is_some();
+        self.visits_by(who);
         if self.st.visits.offer(m, self.st.settings.mascot_mood, free, clock::mono()) {
             pinfo!("mascot: {m:?}");
             self.arm_visit();
@@ -3586,9 +3604,21 @@ impl App {
             }
             if proud && self.st.settings.agents.show != notchi_core::settings::AgentShow::Never {
                 // Sale tras el aviso.
-                self.offer_visit(Moment::Proud);
+                let who = self.with_own_mascot(&s.who);
+                self.offer_visit_of(who, Moment::Proud);
             }
         }
+    }
+
+    /// El ayudante que se llama así, si tiene mascota propia.
+    fn with_own_mascot(&self, who: &str) -> Option<Helper> {
+        Helper::of(who).filter(|h| self.st.settings.agent_mascots.get(*h).is_some())
+    }
+
+    /// De quién será la próxima visita, y si su mascota ya está a la vista.
+    fn visits_by(&mut self, who: Option<Helper>) {
+        self.st.visits.who = who;
+        self.st.visits.here = self.st.mascot.is_some() && who.is_none();
     }
 
     /// La mascota hace lo mismo que el ayudante que se movió el último, según
@@ -3600,8 +3630,10 @@ impl App {
         let show = if s.mascot { s.agents.show } else { AgentShow::Never };
         let stays = show == AgentShow::Always && !s.minimal;
         let free = self.free_for_visit();
-        self.st.visits.here = self.st.mascot.is_some();
-        let changed = match self.st.agents.doing(now).filter(|_| show != AgentShow::Never) {
+        let leading = self.st.agents.leading(now).filter(|_| show != AgentShow::Never);
+        let (who, act) = leading.map_or((None, None), |(who, act)| (self.with_own_mascot(who), Some(act)));
+        self.visits_by(who);
+        let changed = match act {
             None => self.st.visits.release(now),
             Some(act) if stays => free && !self.hovering && self.st.visits.stay(act, now),
             Some(act) => self.st.visits.glance(act, free, now),
@@ -3967,14 +3999,20 @@ fn geom_for_mode(m: &Mode, st: &AppState, lifted: bool) -> Geom {
 
 /// El contenido de un modo, abierto (una página) o cerrado.
 fn draw_mode(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect) {
-    crate::mascot::choose(st.settings.mascot_kind);
+    let who = st.visits.showing().and_then(|v| v.who).filter(|_| *m == Mode::Rest);
+    crate::mascot::choose(&st.settings.mascot_look(who));
     match m {
         Mode::Open(page) => pages::draw_open(ui, st, body, *page),
         Mode::Lyrics => pages::draw_lyrics_mode(ui, st, body),
         Mode::Peek(PeekKind::Water) => activities::draw_water_peek(ui, st, body),
         Mode::Peek(PeekKind::Task(id)) => activities::draw_task_peek(ui, st, body, *id),
         Mode::Peek(PeekKind::AskAutostart) => activities::draw_autostart_peek(ui, st, body),
-        Mode::Peek(k) => activities::draw_system_peek(ui, body, k),
+        Mode::Peek(k) => {
+            let told = matches!(k, PeekKind::Agent(n) if crate::agent_peek::draw(ui, st, body, n));
+            if !told {
+                activities::draw_system_peek(ui, body, k);
+            }
+        }
         Mode::Hud(k) => activities::draw_hud(ui, body, k),
         Mode::Rest => {
             if let Some(v) = st.visits.showing() {
