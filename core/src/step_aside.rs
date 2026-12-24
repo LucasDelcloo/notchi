@@ -62,7 +62,7 @@ impl Default for AsideSettings {
     fn default() -> Self {
         Self {
             first: Trigger::Shift,
-            second: Trigger::Back,
+            second: Trigger::Forward,
         }
     }
 }
@@ -229,11 +229,11 @@ mod tests {
     }
 
     #[test]
-    fn shift_and_the_back_button_by_default() {
+    fn shift_and_the_forward_button_by_default() {
         let s: AsideSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(s, AsideSettings::default());
-        assert_eq!((s.keys().collect::<Vec<_>>(), s.buttons()), (vec![0x10], 1));
-        let s: AsideSettings = serde_json::from_str(r#"{"first":"Plaid","second":"Forward"}"#).unwrap();
-        assert_eq!((s.first, s.keys().count(), s.buttons()), (Trigger::Off, 0, 2));
+        assert_eq!((s.keys().collect::<Vec<_>>(), s.buttons()), (vec![0x10], 2));
+        let s: AsideSettings = serde_json::from_str(r#"{"first":"Plaid","second":"Back"}"#).unwrap();
+        assert_eq!((s.first, s.keys().count(), s.buttons()), (Trigger::Off, 0, 1));
     }
 }

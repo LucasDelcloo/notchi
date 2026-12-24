@@ -135,7 +135,7 @@ Yes. Frosted and Liquid copy what is behind the notch and keep the graphics card
 <details>
 <summary><b>Can it step aside for a moment?</b></summary>
 
-Yes. Move the pointer to it and hold **Shift**, or press the mouse's back button on it: it shrinks to a line and your clicks go through. Settings → General has other keys.
+Yes. Move the pointer to it and hold **Shift**, or press the mouse's forward button on it: it shrinks to a line and your clicks go through. Settings → General has other keys.
 </details>
 
 <details>

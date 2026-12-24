@@ -258,6 +258,9 @@ fn general(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
     }
 }
 
+/// Las dos listas de "Apartar el notch", una al lado de la otra.
+const ASIDE_W: f32 = 312.0;
+
 /// Con qué se aparta el notch mientras se mantiene pulsado: dos a la vez.
 fn aside(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, a: &mut notchi_core::step_aside::AsideSettings) {
     use notchi_core::step_aside::Trigger;
@@ -266,24 +269,20 @@ fn aside(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, a: &mut notchi_core::step_as
         Trigger::Shift => t!("Mayús", "Shift"),
         Trigger::Ctrl => "Ctrl",
         Trigger::Alt => "Alt",
-        Trigger::Back => t!("Botón lateral: atrás", "Side button: back"),
-        Trigger::Forward => t!("Botón lateral: adelante", "Side button: forward"),
+        Trigger::Back => t!("Ratón: atrás", "Mouse back"),
+        Trigger::Forward => t!("Ratón: adelante", "Mouse forward"),
     });
-    let rows = p.card(ui, ctl, &[RowKind::TwoLine, RowKind::Plain]);
-    let sub = t!("Mientras lo mantenga pulsado", "For as long as you hold it");
-    for (r, key, title, sub, k) in [
-        (
-            rows[0],
-            "set.aside.first",
-            t!("Apartar el notch", "Move the notch aside"),
-            Some(sub),
-            &mut a.first,
-        ),
-        (rows[1], "set.aside.second", t!("O con", "Or with"), None, &mut a.second),
+    let rows = p.card(ui, ctl, &[RowKind::TwoLine]);
+    let title = t!("Apartar el notch", "Move the notch aside");
+    let sub = t!("Mientras mantenga uno pulsado", "For as long as you hold either");
+    let slot = row(ui, rows[0], None, title, Some(sub), ASIDE_W, ctl.c());
+    let half = (slot.w - 8.0) / 2.0;
+    for (x, key, k) in [
+        (slot.x, "set.aside.first", &mut a.first),
+        (slot.right() - half, "set.aside.second", &mut a.second),
     ] {
-        let slot = row(ui, r, None, title, sub, SEGMENTED_W, ctl.c());
         let at = Trigger::ALL.iter().position(|t| t == k).unwrap_or(0);
-        if let Some(i) = dropdown(ui, ctl, wid(key), slot, &labels, at) {
+        if let Some(i) = dropdown(ui, ctl, wid(key), Rect::new(x, slot.y, half, slot.h), &labels, at) {
             *k = Trigger::ALL[i];
         }
     }

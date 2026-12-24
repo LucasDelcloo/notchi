@@ -1,6 +1,6 @@
 //! El botón lateral del ratón que aparta el notch.
 //!
-//! El navegador va atrás al soltar ese botón, así que al notch no le basta con
+//! El navegador va atrás o adelante al soltar ese botón, así que al notch no le basta con
 //! enterarse: se lo tiene que quedar, y eso solo lo puede un gancho de ratón.
 //! Está puesto solo mientras el puntero está sobre el notch o el botón sigue
 //! pulsado, en su propio hilo (`notchi-mouse`), que el resto del tiempo duerme.
