@@ -176,7 +176,27 @@ pub fn tint_color(tint: MascotTint) -> Option<Color> {
     })
 }
 
-/// Los mofletes: sobre un color parecido al suyo, más oscuros.
+/// El segundo color, para que no sea toda del mismo: los ojos de Pixel, el
+/// lazo de Buh. Contrasta con el primero.
+fn accent(tint: MascotTint) -> Color {
+    Color::hex(match tint {
+        MascotTint::Own | MascotTint::Orange => 0x64D2FF,
+        MascotTint::White | MascotTint::Purple => 0x6FE8B7,
+        MascotTint::Yellow => 0xB28DFF,
+        MascotTint::Green | MascotTint::Blue => 0xFFD24A,
+        MascotTint::Pink => 0x8FE3FF,
+    })
+}
+
+/// Lo pequeño que en las de siempre es coral: con un color parecido, amarillo.
+fn spark(tint: MascotTint) -> Color {
+    match tint {
+        MascotTint::Orange | MascotTint::Pink => Color::hex(0xFFD24A),
+        _ => palette::FOCUS,
+    }
+}
+
+/// Los mofletes de Buh, sobre su propio color.
 fn blush(tint: MascotTint) -> Color {
     match tint {
         MascotTint::Orange | MascotTint::Pink => Color::hex(0xD63A2B),
@@ -246,18 +266,20 @@ fn draw_face(ui: &mut Ui, body: Rect, pose: Pose, kind: MascotKind, tint: Mascot
 fn draw_bolitas(ui: &mut Ui, c: Point, pose: Pose, tint: MascotTint) {
     let cy = c.y - 1.0;
     let (open, bend) = pose.lids();
-    let white = tint_color(tint).unwrap_or(Color::white(0.96));
+    // Con color, lo son el iris y lo que se ve con los ojos cerrados.
+    let iris = tint_color(tint);
+    let (white, line) = (Color::white(0.96), iris.unwrap_or(Color::white(0.96)));
     for side in [-1.0f32, 1.0] {
         let ex = c.x + side * EYE_DX;
         if pose.brow > 0.0 {
-            let ink = white.with_alpha(white.a * pose.brow);
+            let ink = line.with_alpha(line.a * pose.brow);
             draw_brow(ui, Point::new(ex, cy - EYE_R - 2.0), side, ink, 1.0);
         }
         if let Some(turns) = pose.spin.filter(|_| open < 0.15) {
             // Los ojos se cierran y se abren ya en espiral.
-            draw_spiral(ui, Point::new(ex, cy), turns, white, 1.0 - open / 0.15);
+            draw_spiral(ui, Point::new(ex, cy), turns, line, 1.0 - open / 0.15);
         } else if open < 0.15 {
-            draw_lid(ui, Point::new(ex, cy), bend, white, 1.0);
+            draw_lid(ui, Point::new(ex, cy), bend, line, 1.0);
         } else {
             let r = EYE_R * (1.0 + 0.2 * pose.wide);
             let h = (2.0 * r * open).max(1.6);
@@ -265,11 +287,14 @@ fn draw_bolitas(ui: &mut Ui, c: Point, pose: Pose, tint: MascotTint) {
             if open > 0.6 {
                 let px = ex + PUPIL_DX + pose.look * LOOK_DX;
                 let py = cy + 0.5 + pose.look_y * LOOK_DY;
+                if let Some(iris) = iris {
+                    ui.c.fill_circle(Point::new(px, py), PUPIL_R + 1.5, iris);
+                }
                 ui.c.fill_circle(Point::new(px, py), PUPIL_R, Color::black(1.0));
             }
         }
         let cheek = Rect::from_center(Point::new(c.x + side * CHEEK_DX, cy + CHEEK_DY), CHEEK_W, CHEEK_H);
-        ui.c.fill_rrect(cheek, CHEEK_H / 2.0, blush(tint).with_alpha(pose.cheeks));
+        ui.c.fill_rrect(cheek, CHEEK_H / 2.0, palette::FOCUS.with_alpha(pose.cheeks));
     }
     if pose.mouth > 0.05 {
         let (w, h) = (MOUTH_W * (0.6 + 0.4 * pose.mouth), MOUTH_H * pose.mouth);
@@ -283,11 +308,17 @@ fn draw_michi(ui: &mut Ui, c: Point, pose: Pose, tint: MascotTint) {
     const EYE: f32 = 4.9;
     let cy = c.y + 2.2;
     let (open, bend) = pose.lids();
-    let white = tint_color(tint).unwrap_or(Color::white(0.96));
+    let white = Color::white(0.96);
+    let fur = tint_color(tint).unwrap_or(white);
     // Con el pelaje de un color cálido, los ojos ámbar no se verían.
     let amber = match tint {
         MascotTint::Orange | MascotTint::Yellow => Color::hex(0xA8E05F),
         _ => Color::hex(0xFFC857),
+    };
+    // Lo de dentro de las orejas: rosa claro si el pelaje ya es cálido.
+    let inner = match tint {
+        MascotTint::Orange | MascotTint::Pink => Color::hex(0xFFE3D3),
+        _ => palette::FOCUS,
     };
     let turned = pose.look * 1.2;
     for side in [-1.0f32, 1.0] {
@@ -303,8 +334,8 @@ fn draw_michi(ui: &mut Ui, c: Point, pose: Pose, tint: MascotTint) {
                 Seg::Close,
             ]
         };
-        ui.c.path(&ear(6.0, 18.5, 13.8, 6.4), Some(white), Some((white, 0.8)));
-        ui.c.path(&ear(10.0, 16.6, 11.0, 7.0), Some(blush(tint).with_alpha(0.85)), None);
+        ui.c.path(&ear(6.0, 18.5, 13.8, 6.4), Some(fur), Some((fur, 0.8)));
+        ui.c.path(&ear(10.0, 16.6, 11.0, 7.0), Some(inner.with_alpha(0.85)), None);
         let ex = c.x + side * 9.8;
         let eye = Point::new(ex, cy + 0.6);
         if pose.brow > 0.0 {
@@ -357,7 +388,7 @@ fn draw_pixel(ui: &mut Ui, c: Point, pose: Pose, tint: MascotTint) {
     let cy = c.y + 1.6;
     let (open, bend) = pose.lids();
     let white = tint_color(tint).unwrap_or(Color::white(0.92));
-    let screen = tint_color(tint).unwrap_or(Color::hex(0x64D2FF));
+    let screen = accent(tint);
     let head = Rect::from_center(Point::new(c.x, cy), 42.0, 18.0);
     ui.c.stroke_rrect(head, 6.0, white, 1.6);
     let light = match pose.extra {
@@ -394,7 +425,7 @@ fn draw_pixel(ui: &mut Ui, c: Point, pose: Pose, tint: MascotTint) {
             ui.c.fill_rrect(at, (at.h / 2.0).min(2.2), ink);
         }
         let bolt = Rect::from_center(Point::new(c.x + side * 23.6, cy), 2.6, 7.0);
-        ui.c.fill_rrect(bolt, 1.3, blush(tint).with_alpha(pose.cheeks));
+        ui.c.fill_rrect(bolt, 1.3, spark(tint).with_alpha(pose.cheeks));
     }
     let talk = Rect::from_center(
         Point::new(c.x + pose.look, cy + 5.9),
@@ -427,6 +458,22 @@ fn draw_buh(ui: &mut Ui, c: Point, pose: Pose, tint: MascotTint) {
     let white = tint_color(tint).unwrap_or(Color::white(0.96));
     ui.c.path(&sheet, Some(white), Some((white, 1.0)));
     let dark = Color::black(1.0);
+    if tint != MascotTint::Own {
+        // Un lazo, que se mueve menos que la cara.
+        let (x, y) = (c.x + pose.look * 1.2, cy + 6.0);
+        let mut bow = Vec::new();
+        for side in [-1.0f32, 1.0] {
+            bow.extend([
+                Seg::MoveTo(x, y),
+                Seg::LineTo(x + side * 4.6, y - 2.5),
+                Seg::QuadTo(x + side * 5.4, y, x + side * 4.6, y + 2.5),
+                Seg::Close,
+            ]);
+        }
+        let color = accent(tint);
+        ui.c.path(&bow, Some(color), Some((color, 0.6)));
+        ui.c.fill_circle(Point::new(x, y), 1.4, dark.with_alpha(0.55));
+    }
     let face = Point::new(c.x + pose.look * 2.6, cy - 2.4 + pose.look_y * 1.8);
     for side in [-1.0f32, 1.0] {
         let eye = Point::new(face.x + side * 4.7, face.y);
@@ -441,6 +488,9 @@ fn draw_buh(ui: &mut Ui, c: Point, pose: Pose, tint: MascotTint) {
             let k = 1.0 + 0.2 * pose.wide;
             let at = Rect::from_center(eye, 4.4 * k, (6.2 * k * open).max(1.4));
             ui.c.fill_rrect(at, at.w.min(at.h) / 2.0, dark);
+            if tint != MascotTint::Own && open > 0.6 {
+                ui.c.fill_circle(Point::new(eye.x + 0.8, eye.y - 1.4 * k), 0.8, Color::white(0.95));
+            }
         }
         let cheek = Rect::from_center(Point::new(face.x + side * 7.4, face.y + 4.6), 3.6, 2.2);
         ui.c.fill_rrect(cheek, 1.1, blush(tint).with_alpha(pose.cheeks));
