@@ -109,6 +109,8 @@ Cinco estilos, del negro liso al cristal líquido, y uno más que sigue el fondo
 | **Agua** | Objetivo diario y tamaño del trago · recordatorios: desde, hasta y cada cuánto |
 | **Tareas** | Avisos de «Es la hora» y cuánto espera Posponer |
 
+**Restablecer**, junto al título de una sección cambiada, la deja como venía. Se puede deshacer.
+
 </details>
 
 ## Su privacidad
