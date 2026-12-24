@@ -9,11 +9,12 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use notchi_core::agent::{NoticeKind, Signal};
-use notchi_core::agent_hooks::{is_blank, linked_exe, rewrite, Helper, Links};
+use notchi_core::agent_hooks::{is_blank, linked_exe, outdated, rewrite, Helper, Links};
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::Foundation::{FILETIME, LPARAM, WPARAM};
 use windows::Win32::Storage::FileSystem::{GetLongPathNameW, GetShortPathNameW};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_COPYDATA};
 
 use crate::events::{AppEvent, EventSink};
@@ -44,7 +45,7 @@ pub fn run(args: &[String]) -> Option<i32> {
         }
     };
     if let Some(s) = signal {
-        send(&s);
+        send(&Signal { at: started_ms(), ..s });
     }
     if who == Helper::Antigravity.id() {
         // Quiere un objeto de vuelta; vacío es "sigue como ibas".
@@ -66,6 +67,17 @@ fn lost_hook() -> bool {
     });
     // Una entrada abierta en la que nadie escribe no retrasa el arranque.
     rx.recv_timeout(Duration::from_millis(500)).unwrap_or(false)
+}
+
+/// Cuándo lanzó el ayudante este proceso (ms): el orden de los pasos, aunque
+/// uno llegue antes que el anterior.
+fn started_ms() -> u64 {
+    let [mut born, mut a, mut b, mut c] = [FILETIME::default(); 4];
+    // SAFETY: las cuatro viven durante la llamada, y el proceso es este.
+    if unsafe { GetProcessTimes(GetCurrentProcess(), &mut born, &mut a, &mut b, &mut c) }.is_err() {
+        return 0;
+    }
+    (((born.dwHighDateTime as u64) << 32) | born.dwLowDateTime as u64) / 10_000
 }
 
 fn send(s: &Signal) {
@@ -225,16 +237,19 @@ fn other_name(path: &str, get: unsafe fn(PCWSTR, Option<&mut [u16]>) -> u32) -> 
 
 /// Conectado, pero a un Notchi que ya no está (otra versión, otra carpeta):
 /// se apunta a este. Una compilación de desarrollo no se apropia del enlace
-/// de otro Notchi que sí existe.
+/// de otro Notchi que sí existe. Y si lo conectó una versión que miraba menos
+/// momentos, se ponen los que faltan.
 fn heal(h: Helper) {
-    let Some(exe) = current(h).and_then(|(_, text)| linked_exe(h, &text)) else {
-        return;
-    };
+    let Some((_, text)) = current(h) else { return };
+    let Some(exe) = linked_exe(h, &text) else { return };
     if !Path::new(&exe).is_file() {
         let _ = change(h, true);
     } else if crate::addon::layout().is_addon() {
         // El lanzador, al día: es el que se lanza en cada paso.
         crate::autostart::wanted_target();
+        if outdated(h, &text) {
+            let _ = change(h, true);
+        }
     }
 }
 

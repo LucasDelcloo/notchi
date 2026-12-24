@@ -91,6 +91,8 @@ const TIMER_REST: usize = 16;
 const TIMER_MASCOT: usize = 17;
 /// El final de una visita de la mascota.
 const TIMER_VISIT: usize = 22;
+/// Lo que se ve de un ayudante de IA cambia sin que avise.
+const TIMER_AGENT: usize = 24;
 /// Tope de los frames de la mascota: se dibuja por software (O47).
 const MASCOT_FPS: f64 = 30.0;
 /// Volver a mirar la pantalla completa (`fullscreen_recheck_ms`, D93).
@@ -1585,6 +1587,12 @@ impl App {
                 }
             }
             TIMER_VISIT => self.arm_visit(),
+            TIMER_AGENT => {
+                unsafe {
+                    let _ = KillTimer(self.hwnd, TIMER_AGENT);
+                }
+                self.play_along();
+            }
             TIMER_FULLSCREEN_RECHECK => {
                 unsafe {
                     let _ = KillTimer(self.hwnd, TIMER_FULLSCREEN_RECHECK);
@@ -1888,6 +1896,8 @@ impl App {
             self.hover.pointer_outside(clock::mono());
             self.sync_hover_timer();
         }
+        // Se fue al llegar el puntero: si el ayudante sigue, vuelve.
+        self.play_along();
         self.request_frame();
     }
 
@@ -3630,6 +3640,11 @@ impl App {
         let show = if s.mascot { s.agents.show } else { AgentShow::Never };
         let stays = show == AgentShow::Always && !s.minimal;
         let free = self.free_for_visit();
+        if let Some(at) = self.st.agents.next_change(now) {
+            unsafe {
+                SetTimer(self.hwnd, TIMER_AGENT, (((at - now) * 1000.0).ceil() as u32).max(1), None);
+            }
+        }
         let leading = self.st.agents.leading(now).filter(|_| show != AgentShow::Never);
         let (who, act) = leading.map_or((None, None), |(who, act)| (self.with_own_mascot(who), Some(act)));
         self.visits_by(who);

@@ -103,15 +103,20 @@ impl Helper {
             Helper::Claude => &[
                 ("UserPromptSubmit", None),
                 ("PreToolUse", None),
+                // Una vez por tanda, también si algo falló.
+                ("PostToolBatch", None),
                 ("Notification", Some(WAITS)),
                 ("Stop", None),
                 ("StopFailure", None),
+                // Desde la 2.1.335; antes, Claude Code lo ignora.
+                ("Interrupt", None),
                 ("SessionEnd", None),
             ],
             Helper::Codex => &[
                 ("UserPromptSubmit", None),
                 ("PreToolUse", None),
                 ("PermissionRequest", None),
+                ("PostToolUse", None),
                 ("Stop", None),
                 ("Interrupt", None),
                 ("SessionEnd", None),
@@ -371,6 +376,14 @@ pub fn is_blank(text: &str) -> bool {
     }
 }
 
+/// Si lo conectó un Notchi anterior, al que le faltaban momentos (o con otra
+/// forma). El orden y los espacios dan igual.
+pub fn outdated(h: Helper, text: &str) -> bool {
+    let value = |t: &str| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')).ok();
+    let new = linked_exe(h, text).and_then(|exe| rewrite(h, text, Some(&exe)));
+    new.is_some_and(|new| value(&new) != value(text))
+}
+
 /// El programa de las entradas de Notchi, si `h` está conectado.
 pub fn linked_exe(h: Helper, text: &str) -> Option<String> {
     fn find(v: &Value, h: Helper) -> Option<String> {
@@ -505,6 +518,19 @@ mod tests {
             assert!(!moved.contains("old"));
             assert_eq!(moved, rewrite(h, text, Some(EXE)).unwrap());
         }
+    }
+
+    #[test]
+    fn an_older_link_gets_the_moments_it_lacks() {
+        for h in Helper::ALL {
+            let on = rewrite(h, "", Some(EXE)).unwrap();
+            assert!(!outdated(h, &on), "{h:?}");
+            assert!(!outdated(h, &value(&on).to_string()), "{h:?}: solo cambian los espacios");
+        }
+        let mut old = value(&rewrite(Helper::Claude, MINE, Some(EXE)).unwrap());
+        old["hooks"].as_object_mut().unwrap().remove("PostToolBatch");
+        assert!(outdated(Helper::Claude, &old.to_string()));
+        assert!(!outdated(Helper::Claude, MINE), "sin conectar no se toca");
     }
 
     #[test]

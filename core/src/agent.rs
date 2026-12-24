@@ -21,6 +21,12 @@ const LATE_MAX: usize = 4;
 /// Con varios a la vez se sigue a uno mientras no pare tanto; si no, la
 /// mascota saltaría de lo de uno a lo de otro.
 const LEAD_S: f64 = 12.0;
+/// Leer un archivo dura milisegundos: lo que se hizo se ve al menos este rato
+/// antes de volver a pensar, o no se vería nada.
+const SEEN_S: f64 = 1.5;
+/// Dos pasos seguidos salen de procesos distintos y pueden llegar cambiados:
+/// el que salió antes, por menos que esto (ms), ya no cuenta.
+const SWAPPED_MS: u64 = 5000;
 
 /// Lo que hace un ayudante.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -46,6 +52,9 @@ pub struct Signal {
     pub act: Act,
     #[serde(default)]
     pub folder: String,
+    /// Cuándo salió (ms), para ordenarlos; 0 si no se sabe.
+    #[serde(default)]
+    pub at: u64,
 }
 
 /// De lo que cuenta un ayudante, lo único que se lee. Cada uno lo llama a su
@@ -116,7 +125,11 @@ impl Signal {
         let act = match h.hook_event_name.as_str() {
             "UserPromptSubmit" | "beforeSubmitPrompt" | "PreInvocation" => Act::Think,
             "PreToolUse" => tool_act(tool),
-            // Ya le contestaron: sigue.
+            // Acabó lo que hacía: vuelve a pensar.
+            "PostToolBatch" => Act::Think,
+            "PostToolUse" if who == "codex" => Act::Think,
+            // Los que solo avisan después: lo que acaban de hacer. Si era
+            // preguntar, ya le contestaron.
             "PostToolUse" | "postToolUse" => match tool_act(tool) {
                 Act::Wait => Act::Think,
                 act => act,
@@ -157,6 +170,7 @@ impl Signal {
             session: hash(session.map_or("", |s| s)),
             act,
             folder: clean(folder_name(folder.map_or("", |s| s)), FOLDER_MAX),
+            at: 0,
         })
     }
 
@@ -179,6 +193,7 @@ impl Signal {
             session: hash(who),
             act,
             folder: String::new(),
+            at: 0,
         })
     }
 
@@ -277,8 +292,31 @@ struct Work {
     who: String,
     session: u64,
     act: Act,
+    /// Desde cuándo hace eso, y desde cuándo trabaja.
+    began: f64,
     since: f64,
     last: f64,
+    /// Lo que hizo justo antes, si aún se tiene que ver, y hasta cuándo.
+    tail: Option<(Act, f64)>,
+    at: u64,
+}
+
+impl Work {
+    fn turn(&mut self, act: Act, now: f64) {
+        self.last = now;
+        if self.act == act {
+            return;
+        }
+        let seen = self.began + SEEN_S;
+        let tool = matches!(self.act, Act::Read | Act::Write | Act::Run | Act::Web);
+        self.tail = (act == Act::Think && tool && now < seen).then_some((self.act, seen));
+        self.act = act;
+        self.began = now;
+    }
+
+    fn shown(&self, now: f64) -> Act {
+        self.tail.filter(|(_, until)| now < *until).map_or(self.act, |(act, _)| act)
+    }
 }
 
 /// Los ayudantes que trabajan ahora, y el aviso que espera su turno.
@@ -295,6 +333,10 @@ impl Agents {
     pub fn on(&mut self, s: &Signal, now: f64, cfg: &AgentSettings) -> Option<Notice> {
         self.works.retain(|w| now - w.last < LOST_S);
         let at = self.works.iter().position(|w| w.session == s.session && w.who == s.who);
+        let ends = matches!(s.act, Act::Done | Act::Fail | Act::Gone);
+        if !ends && s.at > 0 && at.is_some_and(|i| (1..SWAPPED_MS).contains(&self.works[i].at.saturating_sub(s.at))) {
+            return None;
+        }
         // Siguió, o contestó el usuario: lo que esperaba ya no es verdad.
         self.late.retain(|(_, session, _)| *session != s.session);
         let leads = |w: &Work| Some(w.session) == self.lead && now - w.last < LEAD_S;
@@ -315,8 +357,10 @@ impl Agents {
                 let was = match at {
                     Some(i) => {
                         let w = &mut self.works[i];
-                        w.last = now;
-                        Some(std::mem::replace(&mut w.act, act))
+                        let was = w.act;
+                        w.turn(act, now);
+                        w.at = s.at;
+                        Some(was)
                     }
                     None => {
                         if self.works.len() == SESSIONS {
@@ -326,8 +370,11 @@ impl Agents {
                             who: s.who.clone(),
                             session: s.session,
                             act,
+                            began: now,
                             since: now,
                             last: now,
+                            tail: None,
+                            at: s.at,
                         });
                         None
                     }
@@ -374,7 +421,13 @@ impl Agents {
         let waits = live().find(|w| w.act == Act::Wait);
         let lead = || live().find(|w| Some(w.session) == self.lead);
         let last = || live().max_by(|a, b| a.last.total_cmp(&b.last));
-        waits.or_else(lead).or_else(last).map(|w| (w.who.as_str(), w.act))
+        waits.or_else(lead).or_else(last).map(|w| (w.who.as_str(), w.shown(now)))
+    }
+
+    /// Cuándo hay que volver a mirar aunque nadie avise.
+    pub fn next_change(&self, now: f64) -> Option<f64> {
+        let tails = self.works.iter().filter_map(|w| w.tail).map(|(_, until)| until);
+        tails.filter(|until| now < *until).min_by(f64::total_cmp)
     }
 }
 
@@ -402,7 +455,58 @@ mod tests {
             session,
             act,
             folder: "notes".into(),
+            at: 0,
         }
+    }
+
+    #[test]
+    fn goes_back_to_thinking_when_the_tool_ends() {
+        assert_eq!(hook(r#"{"hook_event_name":"PostToolBatch","tool_calls":[]}"#), Some(Act::Think));
+        assert_eq!(hook(r#"{"hook_event_name":"Interrupt","source":"user"}"#), Some(Act::Gone));
+        let codex = br#"{"hook_event_name":"PostToolUse","tool_name":"Bash"}"#;
+        assert_eq!(Signal::from_hook("codex", codex).unwrap().act, Act::Think);
+        let cfg = AgentSettings::default();
+        let mut a = Agents::default();
+        a.on(&sig(1, Act::Run), 0.0, &cfg);
+        a.on(&sig(1, Act::Think), 60.0, &cfg);
+        assert_eq!((a.doing(60.0), a.next_change(60.0)), (Some(Act::Think), None));
+    }
+
+    #[test]
+    fn a_very_short_step_is_still_seen() {
+        let cfg = AgentSettings::default();
+        let mut a = Agents::default();
+        a.on(&sig(1, Act::Think), 0.0, &cfg);
+        a.on(&sig(1, Act::Read), 1.0, &cfg);
+        a.on(&sig(1, Act::Think), 1.02, &cfg);
+        a.on(&sig(1, Act::Think), 1.1, &cfg);
+        assert_eq!((a.doing(1.2), a.next_change(1.2)), (Some(Act::Read), Some(1.0 + SEEN_S)));
+        assert_eq!(a.doing(1.0 + SEEN_S), Some(Act::Think));
+        // Lo siguiente no espera, y una pregunta tampoco.
+        a.on(&sig(1, Act::Read), 5.0, &cfg);
+        a.on(&sig(1, Act::Think), 5.02, &cfg);
+        a.on(&sig(1, Act::Run), 5.1, &cfg);
+        assert_eq!((a.doing(5.1), a.next_change(5.1)), (Some(Act::Run), None));
+        a.on(&sig(1, Act::Wait), 5.2, &cfg);
+        assert_eq!(a.doing(5.2), Some(Act::Wait));
+    }
+
+    #[test]
+    fn steps_that_arrive_swapped_do_not_stick() {
+        let cfg = AgentSettings::default();
+        let mut a = Agents::default();
+        let at = |act, at| Signal { at, ..sig(1, act) };
+        a.on(&at(Act::Think, 100_000), 0.0, &cfg);
+        a.on(&at(Act::Think, 110_020), 10.0, &cfg);
+        a.on(&at(Act::Read, 110_000), 10.01, &cfg);
+        assert_eq!(a.doing(10.02), Some(Act::Think), "leer ya había acabado");
+        a.on(&at(Act::Run, 111_000), 11.0, &cfg);
+        assert_eq!(a.doing(11.0), Some(Act::Run));
+        // Si el reloj del PC se atrasó, no se queda sordo.
+        a.on(&at(Act::Write, 50_000), 12.0, &cfg);
+        assert_eq!(a.doing(12.0), Some(Act::Write));
+        a.on(&at(Act::Gone, 49_999), 13.0, &cfg);
+        assert_eq!(a.doing(13.0), None, "acabar siempre cuenta");
     }
 
     #[test]
