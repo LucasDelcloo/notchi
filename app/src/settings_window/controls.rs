@@ -101,6 +101,11 @@ impl Ctl {
         self.colors.unwrap_or(&notchi_core::settings_theme::LIGHT)
     }
 
+    /// Cuántos controles enfocables van dibujados en este fotograma.
+    pub fn drawn(&self) -> usize {
+        self.counter
+    }
+
     /// Tab o Mayús+Tab: el foco pasa al siguiente control (o al anterior).
     pub fn move_focus(&mut self, back: bool) {
         self.focus = notchi_core::settings_layout::next_focus(self.focus, self.count, back);

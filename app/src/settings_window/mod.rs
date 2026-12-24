@@ -193,6 +193,8 @@ pub struct SettingsWindow {
     content_h: f32,
     /// Hacia dónde se desliza: la sección, y cuánto más abajo de su título.
     going: Option<(Section, f32, Glide)>,
+    /// El primer control de `section`, por su orden en la página.
+    first: usize,
     /// El botón de restablecer la sección, y lo que hace falta para deshacer.
     reset: sections::reset::Reset,
     /// Los monitores conectados (se releen con `WM_DISPLAYCHANGE`).
@@ -249,6 +251,7 @@ impl SettingsWindow {
             scroll: 0.0,
             content_h: 0.0,
             going: None,
+            first: 0,
             reset: Default::default(),
             displays: displays(),
             devices: Vec::new(),
@@ -560,7 +563,12 @@ impl SettingsWindow {
         match k {
             VK_TAB => {
                 let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
-                self.ctl.move_focus(shift);
+                if !shift && self.ctl.focus.is_none() && self.first < self.ctl.count {
+                    // Se entra por la sección que se ve, no por lo alto.
+                    self.ctl.focus = Some(self.first);
+                } else {
+                    self.ctl.move_focus(shift);
+                }
                 self.focus_moved = true;
             }
             VK_SPACE | VK_RETURN => self.ctl.key = Some(CtlKey::Activate),
@@ -659,6 +667,9 @@ impl SettingsWindow {
                 let mut heights = Vec::with_capacity(shown.len());
                 let mut new = None;
                 for section in shown {
+                    if *section == self.section {
+                        self.first = self.ctl.drawn();
+                    }
                     let local = scroll - heights.iter().sum::<f32>();
                     let (changed, h) = sections::draw(
                         &mut ui,
