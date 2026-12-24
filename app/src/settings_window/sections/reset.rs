@@ -15,7 +15,7 @@ use notchi_core::t;
 fn keys(s: Section) -> &'static [&'static str] {
     match s {
         // Sin el idioma ni el arranque con Windows: no son gustos del notch.
-        Section::General => &["hover", "hover_close", "lift_on_hover", "right_click"],
+        Section::General => &["hover", "hover_close", "lift_on_hover", "right_click", "aside"],
         Section::Display => &["monitor", "scale"],
         Section::Appearance => &[
             "style",
