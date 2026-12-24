@@ -982,6 +982,7 @@ fn mascot_kinds(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
         (MascotKind::Buh, Text::new("Buh", "Boo")),
     ];
     let c = ctl.c();
+    p.header(ui, ctl, t!("Elija su mascota", "Choose your mascot"));
     let area = p.free_card(ui, ctl, 92.0);
     let (gap, n) = (14.0, KINDS.len() as f32);
     let w = ((area.w - 36.0 - gap * (n - 1.0)) / n).min(130.0);

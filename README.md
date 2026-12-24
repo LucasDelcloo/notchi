@@ -79,7 +79,7 @@ With **Claude Code** connected (Settings → Notifications and HUD), it also tel
 
 ### And when you leave the PC
 
-**Bolitas** takes the clock's place: it blinks, looks around, falls asleep, and says hello when you come back.
+**Bolitas** takes the clock's place: it blinks, looks around, falls asleep, and says hello when you come back. If you'd rather have someone else, there are also **Michi** the cat, **Pixel** the robot and **Boo** the ghost.
 
 <p align="center"><img src=".github/readme/closed-en.webp" width="830" alt="The closed notch with the time, with Bolitas awake and with Bolitas asleep"></p>
 
@@ -105,7 +105,7 @@ Five styles, from solid black to liquid glass, plus one that follows Rusty Files
 | **Pages** | Turn each page on or off and change their order · keep the clipboard history after closing |
 | **Notifications and HUD** | Charger, headphones and Internet · volume, brightness, Caps Lock and keyboard language |
 | **Devices** | Read wireless batteries · show them in the bar · low battery alert and its threshold |
-| **Mascot** | Whether Bolitas appears, and after how long · whether it also drops by when something happens |
+| **Mascot** | Whether it appears, and after how long · which one: Bolitas, a cat, a robot or a ghost · whether it also drops by when something happens |
 | **Music & video** | Synced lyrics · equalizer and video thumbnail on the closed notch |
 | **Pomodoro** | Presets or your own lengths and names · what starts on its own · sound |
 | **Water** | Daily goal and sip size · reminders: from, until and how often |

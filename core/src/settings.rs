@@ -1178,6 +1178,14 @@ b	c"
     }
 
     #[test]
+    fn the_mascot_is_bolitas_unless_another_is_chosen() {
+        let kind = |json| serde_json::from_str::<Settings>(json).unwrap().mascot_kind;
+        assert_eq!(kind("{}"), MascotKind::Bolitas);
+        assert_eq!(kind(r#"{"mascot_kind":"Michi"}"#), MascotKind::Michi);
+        assert_eq!(kind(r#"{"mascot_kind":"Dragon"}"#), MascotKind::Bolitas, "de una versión más nueva");
+    }
+
+    #[test]
     fn missing_fields_take_defaults() {
         let s: Settings = serde_json::from_str(r#"{"settings_version":1,"minimal":true}"#).unwrap();
         assert!(s.minimal);
